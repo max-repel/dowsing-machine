@@ -185,8 +185,8 @@ are on the roadmap.
 ## Roadmap
 
 - [x] Load PokeAPI and Smogon with dlt; model with dbt (staging → intermediate → marts → presentation)
-- [x] Version control, pinned dependencies
-- [ ] CI running `dbt build` on a small data sample on every push
+- [x] Version control, pinned dependencies, Python 3.12
+- [x] CI running `dbt build` on a small data sample on every push and pull request
 - [ ] Scheduled monthly loads (GitHub Actions)
 - [ ] Cloud warehouse (MotherDuck) and an app where you pick any Pokémon, format and cutoff
 - [ ] Sleeper detection, backtested: high viability + low usage, rising teammate co-occurrence, set shifts → did usage rise later?
