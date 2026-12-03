@@ -311,35 +311,96 @@ first_month = hist["month"].min()
 if first_month > usage_in_range["month"].min():
     st.caption(f"No {category.lower()} data for {mon_label} before {first_month:%b %Y}.")
 
-hover = alt.selection_point(fields=["month"], nearest=True, on="pointerover", empty=False)
-base = alt.Chart(hist).encode(
-    x=alt.X("month:T", title=None, axis=alt.Axis(format="%b %Y", grid=False)),
-    y=alt.Y("usage_share:Q", title="Share of teams", axis=alt.Axis(format="%")),
-    color=alt.Color(
-        "label:N",
-        title=None,
-        scale=alt.Scale(domain=order, range=PALETTE[: len(order)]),
-        legend=alt.Legend(orient="top", labelLimit=200),
-    ),
-)
-lines = base.mark_line(strokeWidth=2)
-points = base.mark_point(filled=True, size=60).encode(
-    opacity=alt.condition(hover, alt.value(1), alt.value(0))
-)
-# An invisible rule per month catches the pointer; the visible crosshair follows it.
-rule = (
-    alt.Chart(hist)
-    .transform_pivot("label", value="usage_share", groupby=["month"])
-    .mark_rule(color="#999999")
-    .encode(
-        x="month:T",
-        opacity=alt.condition(hover, alt.value(0.6), alt.value(0)),
-        tooltip=[alt.Tooltip("month:T", title="Month", format="%b %Y")]
-        + [alt.Tooltip(f"{label}:Q", title=label, format=".1%") for label in order],
+X_MONTH = alt.X("month:T", title=None, axis=alt.Axis(format="%b %Y", grid=False, labelOverlap=True))
+
+
+def color(legend=None) -> alt.Color:
+    return alt.Color("label:N", title=None, scale=alt.Scale(domain=order, range=PALETTE[: len(order)]), legend=legend)
+
+
+def small_multiples(hist: pd.DataFrame) -> alt.FacetChart:
+    """One small chart per thing: its own line in colour, every other line in faint grey
+    behind it for context. Nobody has to match colours to a legend, and lines that sit on
+    top of each other (Earthquake vs Dragon Dance) stay readable. All panels share one
+    y-axis, so heights compare across panels."""
+    # Each panel needs every line (the grey ones too), so copy the data once per panel
+    # and flag which line is the panel's own. Tiny: at most 8 x 8 x 49 rows.
+    panels = pd.concat([hist.assign(panel=p) for p in order], ignore_index=True)
+    panels["own"] = panels["label"] == panels["panel"]
+
+    hover = alt.selection_point(fields=["month"], nearest=True, on="pointerover", empty=False)
+    base = alt.Chart().encode(
+        x=X_MONTH, y=alt.Y("usage_share:Q", title=None, axis=alt.Axis(format="%", tickCount=4))
     )
-    .add_params(hover)
-)
-st.altair_chart((lines + points + rule).properties(height=420), width="stretch")
+    context = base.transform_filter("!datum.own").mark_line(strokeWidth=1, color="#d9d9d9").encode(detail="label:N")
+    own = base.transform_filter("datum.own").mark_line(strokeWidth=2.5).encode(color=color())
+    # Hovering any panel marks the same month in all of them, with the value in a tooltip.
+    dots = (
+        base.transform_filter("datum.own")
+        .mark_point(filled=True, size=55)
+        .encode(
+            color=color(),
+            opacity=alt.condition(hover, alt.value(1), alt.value(0)),
+            tooltip=[
+                alt.Tooltip("label:N", title=category[:-1] if category != "Abilities" else "Ability"),
+                alt.Tooltip("month:T", title="Month", format="%b %Y"),
+                alt.Tooltip("usage_share:Q", title="Share", format=".1%"),
+            ],
+        )
+        .add_params(hover)
+    )
+    columns = min(len(order), 4)
+    return (
+        alt.layer(context, own, dots, data=panels)
+        .properties(width=int(1000 / columns) - 30, height=150)
+        .facet(
+            facet=alt.Facet(
+                "panel:N", sort=order, title=None,
+                header=alt.Header(labelFontSize=14, labelFontWeight="bold", labelAnchor="start", labelPadding=4),
+            ),
+            columns=columns,
+            spacing={"row": 20, "column": 16},
+        )
+    )
+
+
+def combined(hist: pd.DataFrame) -> alt.LayerChart:
+    """All lines on one chart. Clicking a legend entry fades the others."""
+    pick = alt.selection_point(fields=["label"], bind="legend")
+    hover = alt.selection_point(fields=["month"], nearest=True, on="pointerover", empty=False)
+    base = alt.Chart(hist).encode(
+        x=X_MONTH,
+        y=alt.Y("usage_share:Q", title="Share of teams", axis=alt.Axis(format="%")),
+        color=color(alt.Legend(orient="top", labelLimit=200)),
+    )
+    lines = base.mark_line(strokeWidth=2.5).encode(
+        opacity=alt.condition(pick, alt.value(1), alt.value(0.12))
+    ).add_params(pick)
+    points = base.mark_point(filled=True, size=60).encode(
+        opacity=alt.condition(hover, alt.value(1), alt.value(0))
+    )
+    # An invisible rule per month catches the pointer; the visible crosshair follows it.
+    rule = (
+        alt.Chart(hist)
+        .transform_pivot("label", value="usage_share", groupby=["month"])
+        .mark_rule(color="#999999")
+        .encode(
+            x="month:T",
+            opacity=alt.condition(hover, alt.value(0.6), alt.value(0)),
+            tooltip=[alt.Tooltip("month:T", title="Month", format="%b %Y")]
+            + [alt.Tooltip(f"{label}:Q", title=label, format=".1%") for label in order],
+        )
+        .add_params(hover)
+    )
+    return (lines + points + rule).properties(height=420)
+
+
+view = st.segmented_control("View", ["Separate", "Combined"], default="Separate", label_visibility="collapsed")
+if view == "Combined":
+    st.caption("Click a legend entry to highlight it; shift-click to add more, double-click to reset.")
+    st.altair_chart(combined(hist), width="stretch")
+else:
+    st.altair_chart(small_multiples(hist))
 
 # A table view of the same numbers: exact values, and readable without colour.
 with st.expander("Table"):
