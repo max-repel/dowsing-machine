@@ -17,7 +17,7 @@ answers questions like:
 | **Coverage** | Gen 9, Nov 2022 – Nov 2026 (49 months), 25 formats (OU, Ubers, UU, RU, NU, PU, ZU, LC, VGC regulations incl. Pokémon Champions), all rating cutoffs |
 | **Scale** | 107M raw teammate rows · 19.4M move rows · 1,351 Pokémon forms |
 | **Stack** | Python · dlt · DuckDB · dbt-core · Apache Arrow · Streamlit |
-| **Models / tests** | 50 dbt models · 136 data tests |
+| **Models / tests** | 51 dbt models · 141 data tests |
 
 ![The Streamlit app: Dragonite's moves in Gen 9 OU, one small chart per move](docs/app.png)
 
@@ -113,7 +113,7 @@ reloading data.
 | `staging` | views | One model per raw table: rename, cast, light cleanup. Builds the cross-source join key with `to_showdown_id()` (lowercase alphanumerics). |
 | `intermediate` | tables | Resolves Smogon names to PokeAPI IDs for Pokémon, moves, items and abilities. Computes each Pokémon's total weight, the denominator for every share. |
 | `marts` | tables | Star schema. Dimensions: `dim_pokemon`, `dim_move`, `dim_item`, `dim_ability`, `dim_nature`, `dim_format`. Facts per month × format × rating cutoff: usage (with rank and month-over-month change), moves, items, abilities, Tera types, natures, teammates, checks & counters, battles per format. |
-| `presentation` | tables | Wide `rpt_pokemon_*_monthly` tables for the app (moves, items, abilities, Tera types, natures, teammates, checks & counters): names joined in, ranks precomputed, so every app query is a simple filter. They never define metrics, only reshape the marts. |
+| `presentation` | tables | Wide `rpt_pokemon_*_monthly` tables for the app (moves, items, abilities, Tera types, natures, teammates, checks & counters): names joined in, ranks precomputed, so every app query is a simple filter. `rpt_pokemon` holds each Pokémon's display name, types, base stats and sprite links for the header. They never define metrics, only reshape the marts. |
 
 ## Design decisions
 
@@ -233,7 +233,10 @@ its moves, items, abilities, Tera types, natures, teammates or checks and counte
 by month. It reads only the
 `presentation` tables, with parameterized queries on a read-only connection. The current selection
 is kept in the URL, so any view can be shared as a link. It charts anything that was in the top N in any month of the range, with its full history, so a set that was popular
-for a few months (Tera Blast on Dragonite in 2025) still shows up.
+for a few months (Tera Blast on Dragonite in 2025) still shows up. Each Pokémon gets a header with
+its official artwork and types, and teammates, counters and items show their sprites next to each
+chart and in the table view. Images load from PokeAPI's sprite repository on GitHub, so the app
+stores no image files.
 
 DuckDB allows one writer at a time, so close other connections before loading or running dbt.
 To browse the data, open the database read-only, for example with DuckDB's UI from an

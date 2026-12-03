@@ -8,6 +8,24 @@ version: 2
 # tests/assert_rpt_partners_keep_top_ranks.sql checks those instead.
 
 models:
+  - name: rpt_pokemon
+    description: >
+      One row per Pokémon as Smogon names it (Showdown ID), for the app's header: display
+      name, types, base stats, sprite and artwork links. Arceus forms get their plate's type
+      (PokeAPI lists every Arceus as Normal).
+    columns:
+      - name: smogon_pokemon
+        data_tests: [unique, not_null]
+      - name: display_name
+        data_tests: [not_null]
+      - name: type_1
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [normal, fire, water, grass, electric, ice, fighting, poison, ground,
+                         flying, psychic, bug, rock, ghost, dragon, dark, steel, fairy]
+
   - name: rpt_pokemon_moves_monthly
     description: >
       Moves per Pokémon, month, format and cutoff, with move and Pokémon names, the

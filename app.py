@@ -28,23 +28,27 @@ DB_PATH = os.environ.get("DOWSING_DB_PATH", "dowsing_machine.duckdb")
 #               (or met this Pokémon only a few times) doesn't beat the steady ones.
 #   measure   - what that number is, for axis titles and tooltips
 #   singular  - one thing, for tooltips
+#   image     - column with a picture of each thing (sprite or item icon), if the table has one
 #   fill_zero - a picked thing missing in a month where the Pokémon has data means "not
 #               used" (0) for shares; for counters it means fewer than 20 matchups, i.e.
 #               unknown, so those months are left out instead.
 # pick is SQL over in_range's pick_value column (= pick_column); it becomes pick_score.
-SHARE = {"value": "usage_share", "pick_column": "usage_share", "pick": "max(pick_value)", "measure": "Share of teams", "fill_zero": True}
+SHARE = {"value": "usage_share", "pick_column": "usage_share", "pick": "max(pick_value)", "measure": "Share of teams", "fill_zero": True, "image": None}
 CATEGORIES = {
     "Moves": {"table": "rpt_pokemon_moves_monthly", "name": "move_name", "rank": "move_rank", "singular": "Move", **SHARE},
-    "Items": {"table": "rpt_pokemon_items_monthly", "name": "item_name", "rank": "item_rank", "singular": "Item", **SHARE},
+    "Items": {"table": "rpt_pokemon_items_monthly", "name": "item_name", "rank": "item_rank", "singular": "Item", **SHARE, "image": "item_sprite_url"},
     "Abilities": {"table": "rpt_pokemon_abilities_monthly", "name": "ability_name", "rank": "ability_rank", "singular": "Ability", **SHARE},
     "Tera types": {"table": "rpt_pokemon_tera_types_monthly", "name": "tera_type", "rank": "tera_rank", "singular": "Tera type", **SHARE},
     "Natures": {"table": "rpt_pokemon_natures_monthly", "name": "nature_name", "rank": "nature_rank", "singular": "Nature", **SHARE},
-    "Teammates": {"table": "rpt_pokemon_teammates_monthly", "name": "teammate_name", "rank": "teammate_rank", "singular": "Teammate", **SHARE},
+    "Teammates": {
+        "table": "rpt_pokemon_teammates_monthly", "name": "teammate_name", "rank": "teammate_rank", "singular": "Teammate",
+        **SHARE, "image": "teammate_sprite_url",
+    },
     "Checks and counters": {
         "table": "rpt_pokemon_checks_counters_monthly", "name": "counter_name", "rank": "counter_rank",
         "singular": "Counter", "value": "ko_or_switch_rate",
         "pick_column": "smogon_score", "pick": "sum(pick_value) / (select count(distinct month) from in_range)",
-        "measure": "KO or switch rate", "fill_zero": False,
+        "measure": "KO or switch rate", "fill_zero": False, "image": "counter_sprite_url",
     },
 }
 
@@ -52,6 +56,14 @@ CATEGORIES = {
 # violet, red). Validated for colorblind separation between neighbours; 8 is the cap,
 # which is why "top N" stops at 8.
 PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+
+# Type badge colours (the games' usual palette).
+TYPE_COLORS = {
+    "normal": "#9fa19f", "fire": "#e62829", "water": "#2980ef", "grass": "#3fa129", "electric": "#fac000",
+    "ice": "#3dcef3", "fighting": "#ff8000", "poison": "#9141cb", "ground": "#915121", "flying": "#81b9ef",
+    "psychic": "#ef4179", "bug": "#91a119", "rock": "#afa981", "ghost": "#704170", "dragon": "#5060e1",
+    "dark": "#624d4e", "steel": "#60a1b8", "fairy": "#ef70ef",
+}
 
 # A Pokémon below this usage rate appears on so few teams that its shares are noisy.
 LOW_USAGE = 0.01
@@ -142,6 +154,13 @@ def pokemon_options(fmt: str, cutoff: int) -> pd.DataFrame:
 
 
 @st.cache_data
+def pokemon_info(mon: str) -> dict:
+    """Display name, types, base stats and images for the header (one row of rpt_pokemon)."""
+    df = query("select * from presentation.rpt_pokemon where smogon_pokemon = ?", [mon])
+    return df.iloc[0].to_dict() if not df.empty else {}
+
+
+@st.cache_data
 def months_for(fmt: str, cutoff: int) -> list:
     df = query(
         """
@@ -183,13 +202,14 @@ def category_history(category: str, fmt: str, cutoff: int, mon: str, start, end,
     sql = f"""
         with in_range as (
             select month, {cfg['name']} as thing, {cfg['value']} as usage_share,
-                   {cfg['pick_column']} as pick_value, {cfg['rank']} as thing_rank
+                   {cfg['pick_column']} as pick_value, {cfg['rank']} as thing_rank,
+                   {cfg['image'] or 'null'} as image
             from presentation.{cfg['table']}
             where format = ? and cutoff = ? and smogon_pokemon = ?
               and month between ? and ?
         ),
         picked as (
-            select thing, {cfg['pick']} as pick_score
+            select thing, {cfg['pick']} as pick_score, any_value(image) as image
             from in_range
             group by thing
             having min(thing_rank) <= ?
@@ -202,7 +222,7 @@ def category_history(category: str, fmt: str, cutoff: int, mon: str, start, end,
         -- format, or Smogon didn't publish the category yet: Tera types start 2024-08),
         -- which is "unknown", not 0, so those months get no rows.
         months as (select distinct month from in_range)
-        select m.month, p.thing, coalesce(r.usage_share, 0) as usage_share, p.pick_score
+        select m.month, p.thing, coalesce(r.usage_share, 0) as usage_share, p.pick_score, p.image
         from months m
         cross join picked p
         {'left' if cfg['fill_zero'] else 'inner'} join in_range r on r.month = m.month and r.thing = p.thing
@@ -315,7 +335,24 @@ if usage_in_range.empty:
     st.stop()
 
 latest = usage_in_range.iloc[-1]
-m1, m2, m3 = st.columns(3)
+info = pokemon_info(mon)
+
+
+def type_badges(info: dict) -> str:
+    types = [t for t in (info.get("type_1"), info.get("type_2")) if isinstance(t, str)]
+    return " ".join(
+        f'<span style="background:{TYPE_COLORS.get(t, "#888")};color:#fff;padding:2px 10px;'
+        f'border-radius:10px;font-size:0.85rem;font-weight:600">{t.capitalize()}</span>'
+        for t in types
+    )
+
+
+# Header: artwork, name and types on the left, this Pokémon's usage on the right.
+art, m1, m2, m3 = st.columns([1.1, 1, 1, 1], vertical_alignment="center")
+with art:
+    if info.get("artwork_url"):
+        st.image(info["artwork_url"], width=110)
+    st.markdown(f"**{mon_label}**<br>{type_badges(info)}", unsafe_allow_html=True)
 m1.metric(f"Usage, {latest['month']:%b %Y}", f"{latest['pokemon_usage_rate']:.1%}")
 m2.metric("Usage rank", f"#{int(latest['pokemon_usage_rank'])}")
 m3.metric("Months with data", f"{len(usage_in_range)} of {sum(start <= m <= end for m in months)}")
@@ -378,6 +415,10 @@ def small_multiples(hist: pd.DataFrame) -> alt.FacetChart:
     # and flag which line is the panel's own. Tiny: at most 8 x 8 x 49 rows.
     panels = pd.concat([hist.assign(panel=p) for p in order], ignore_index=True)
     panels["own"] = panels["label"] == panels["panel"]
+    # One row per panel carries its sprite/icon (drawn once, not once per month).
+    panels["icon"] = panels["own"] & ~panels.duplicated(["panel", "own"])
+    columns = min(len(order), 4)
+    width = int(1000 / columns) - 30
 
     hover = alt.selection_point(fields=["month"], nearest=True, on="pointerover", empty=False)
     base = alt.Chart().encode(
@@ -400,17 +441,23 @@ def small_multiples(hist: pd.DataFrame) -> alt.FacetChart:
         )
         .add_params(hover)
     )
-    columns = min(len(order), 4)
+    layers = [context, own, dots]
+    if hist["image"].notna().any():
+        # Sprite at the right end of the panel's title row (above the plot, clear of the lines).
+        layers.append(
+            base.transform_filter("datum.icon").mark_image(width=40, height=40)
+            .encode(url="image:N", x=alt.value(width - 20), y=alt.value(-22))
+        )
     return (
-        alt.layer(context, own, dots, data=panels)
-        .properties(width=int(1000 / columns) - 30, height=150)
+        alt.layer(*layers, data=panels)
+        .properties(width=width, height=150)
         .facet(
             facet=alt.Facet(
                 "panel:N", sort=order, title=None,
                 header=alt.Header(labelFontSize=14, labelFontWeight="bold", labelAnchor="start", labelPadding=4),
             ),
             columns=columns,
-            spacing={"row": 20, "column": 16},
+            spacing={"row": 34, "column": 16},
         )
     )
 
@@ -465,13 +512,24 @@ else:
     st.altair_chart(small_multiples(hist))
 
 # A table view of the same numbers: exact values, and readable without colour.
+# One row per thing (same order as the charts), months newest first.
 with st.expander("Table"):
-    table = (
-        hist.pivot(index="month", columns="label", values="usage_share")[order]
-        .sort_index(ascending=False)
-        .rename(index=lambda m: m.strftime("%Y-%m"))
+    # In percent (x100) so every cell gets the same one-decimal format.
+    table = hist.pivot(index="label", columns="month", values="usage_share").loc[order] * 100
+    table = table[sorted(table.columns, reverse=True)]
+    table.columns = [m.strftime("%Y-%m") for m in table.columns]
+    images = hist.groupby("label")["image"].first()
+    if images.notna().any():
+        table.insert(0, "image", images.loc[order])
+    singular = CATEGORIES[category]["singular"]
+    st.dataframe(
+        table.rename_axis(singular),
+        width="stretch",
+        column_config={
+            "image": st.column_config.ImageColumn("", width="small"),
+            **{c: st.column_config.NumberColumn(c, format="%.1f%%") for c in table.columns if c != "image"},
+        },
     )
-    st.dataframe(table.style.format("{:.1%}"), width="stretch")
 
 # --- Pokémon usage chart --------------------------------------------------------------
 
