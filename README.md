@@ -137,14 +137,18 @@ format change, so both parsing paths are tested every run.
   March 2026. The loader handles both. Smogon ranks counters by `p − 4d`, stored as `smogon_score`.
 - PokeAPI has duplicates to work around: Scale Shot has two English effect entries, and Roseli
   Berry exists as item 723 and 2279.
+- PokeAPI can publish a Pokémon before its ability: in December 2026 the three Mega Tatsugiri forms
+  pointed to ability 315 before that ability existed in the API. CI caught it on a fresh load. The
+  test now warns for a few dangling links and fails only above 20.
 - Big month-over-month jumps (e.g. Roaring Moon from 2.4% to 25%) usually mean a tier or ban
   change, not a trend. Forecasting has to account for this.
 
 ## Running it
 
-Requires Python 3.9+.
+Requires Python 3.12 (also what CI runs).
 
 ```bash
+python -m venv .venv && .venv/Scripts/activate   # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 
 python load_pokeapi.py                          # or a subset: python load_pokeapi.py stat type

@@ -19,3 +19,6 @@ venv/
 # Secrets and local tool settings
 .env
 .dlt/secrets.toml
+
+# CI / local test warehouse (see .github/workflows/dbt-build.yml)
+ci/
