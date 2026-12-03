@@ -1,4 +1,4 @@
-# Pinned to the versions the pipeline was built and tested with (Python 3.9).
+# Pinned to the versions the pipeline was built and tested with (Python 3.9 locally, 3.12 in CI).
 dlt[duckdb]==1.25.0
 duckdb==1.4.1
 pyarrow==21.0.0
