@@ -97,8 +97,13 @@ def format_label(fmt: str) -> str:
 
 @st.cache_resource
 def connection() -> duckdb.DuckDBPyConnection:
-    # Read-only: the app never writes, and DuckDB allows any number of read-only
-    # connections, so the app doesn't block (or get blocked by) other readers.
+    if DB_PATH.startswith("md:"):
+        # Hosted: the tables live in MotherDuck (copied by publish_motherduck.py) and the
+        # token comes from MOTHERDUCK_TOKEN in the environment (Streamlit secrets). Access
+        # is limited by the token itself; DuckDB's read_only flag is for local files.
+        return duckdb.connect(DB_PATH)
+    # Local file, read-only: the app never writes, and DuckDB allows any number of
+    # read-only connections, so the app doesn't block (or get blocked by) other readers.
     return duckdb.connect(DB_PATH, read_only=True)
 
 
