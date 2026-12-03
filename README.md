@@ -54,6 +54,17 @@ partly recovered. Item data shows the same kind of shifts: Heavy-Duty Boots fell
 and Loaded Dice entered the top 3 in May 2024. Shifts like these are the signal the planned
 sleeper-detection work builds on.
 
+## A format at a glance
+
+The **Format overview** page shows one month of a format: how many battles were played, the 20
+most used Pokémon (with places gained or lost), and the biggest risers and fallers since the month
+before. In Gen 9 OU in November 2026, Roaring Moon jumped from 2% to 25% of teams, by far the
+biggest riser. A jump that size usually means a tier or ban change rather than a trend, and further down
+the page a heatmap of the month's top 15 over the past year shows Roaring Moon missing for most of
+2026. A table at the bottom lists every Pokémon; click one to open its page.
+
+[![The Format overview page: Gen 9 OU's top 20 and biggest risers and fallers in November 2026](docs/app_overview.png)](https://dowsing-mchn.streamlit.app/format?format=gen9ou&cutoff=1695&month=2026-11)
+
 ## More from the app
 
 Each view below is one link (click a screenshot to open it in the app): the app keeps its selection in the URL, for example
