@@ -129,10 +129,14 @@ models:
                 max_value: 1.0001
 
   - name: fct_abilities_monthly
-    description: Share of each Pokémon's teams using each ability. Adds up to 1 per Pokémon.
+    description: >
+      Share of each Pokémon's teams using each ability. Adds up to 1 per Pokémon, except
+      for 11 Pokémon Champions Megas in June 2026, where Showdown logged most teams as
+      "No Ability" (left out; see int_smogon__ability_map).
     columns:
       - name: ability_id
         data_tests:
+          - not_null
           - relationships:
               arguments:
                 to: ref('dim_ability')

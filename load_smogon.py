@@ -39,7 +39,9 @@ START_MONTH = "2022-11"  # first month with Gen 9 stats
 # Formats to load, as regexes that must match the whole format name.
 FORMATS = [
     r"gen9(ou|ubers|uu|ru|nu|pu|zu|lc)",
-    r"gen9vgc20\d\d[a-z0-9]*?(?<!bo3)",  # VGC regulations, excluding best-of-3 duplicates
+    # VGC regulations, excluding best-of-3 duplicates. From 2026-04 official VGC is played
+    # in Pokémon Champions (gen9championsvgc2026regma, ...): the old gen9vgc formats end 2026-06.
+    r"gen9(champions)?vgc20\d\d[a-z0-9]*?(?<!bo3)",
 ]
 
 # Only plain monthly folders. Smogon also has special ones such as 2020-11-H1 and

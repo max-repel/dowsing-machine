@@ -40,9 +40,15 @@ models:
         data_tests: [not_null]
 
   - name: int_smogon__ability_map
-    description: Every Smogon ability -> PokeAPI ability_id.
+    description: >
+      Every Smogon ability -> PokeAPI ability_id. Showdown's 'noability' placeholder
+      (June 2026 Champions Megas) is kept with a null ability_id, match_method 'placeholder'.
     columns:
       - name: smogon_showdown_id
         data_tests: [unique, not_null]
       - name: ability_id
-        data_tests: [not_null]
+        data_tests:
+          - not_null:
+              # Only the known placeholder may be unmatched; any new name still fails the build.
+              config:
+                where: "smogon_showdown_id != 'noability'"

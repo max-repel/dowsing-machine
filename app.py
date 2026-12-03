@@ -48,13 +48,17 @@ def showdown_id(name: str) -> str:
 
 
 def format_label(fmt: str) -> str:
-    """'gen9ou' -> 'Gen 9 OU', 'gen9vgc2025regg' -> 'Gen 9 VGC 2025 Reg G'."""
+    """'gen9ou' -> 'Gen 9 OU', 'gen9vgc2025regg' -> 'Gen 9 VGC 2025 Reg G',
+    'gen9championsvgc2026regmc' -> 'Champions VGC 2026 Reg M-C' (Pokémon Champions)."""
     rest = fmt.removeprefix("gen9")
-    vgc = re.fullmatch(r"vgc(\d{4})(?:reg(?:ulation)?([a-z])|series(\d))", rest)
+    game = "Gen 9"
+    if rest.startswith("champions"):
+        rest, game = rest.removeprefix("champions"), "Champions"
+    vgc = re.fullmatch(r"vgc(\d{4})(?:reg(?:ulation)?([a-z]+)|series(\d))", rest)
     if vgc:
         year, reg, series = vgc.groups()
-        return f"Gen 9 VGC {year} " + (f"Reg {reg.upper()}" if reg else f"Series {series}")
-    return f"Gen 9 {rest.capitalize() if rest == 'ubers' else rest.upper()}"
+        return f"{game} VGC {year} " + (f"Reg {'-'.join(reg.upper())}" if reg else f"Series {series}")
+    return f"{game} {rest.capitalize() if rest == 'ubers' else rest.upper()}"
 
 
 # --- Data access ----------------------------------------------------------------------
@@ -303,7 +307,10 @@ if usage_in_range["pokemon_usage_rate"].median() < LOW_USAGE:
 
 hist = category_history(category, fmt, cutoff, mon, start, end, top_n)
 if hist.empty:
-    st.info(f"No {category.lower()} data for {mon_label} in this range.")
+    if category == "Tera types" and fmt.startswith("gen9champions"):
+        st.info("Pokémon Champions has no Terastallization, so there are no Tera types to show.")
+    else:
+        st.info(f"No {category.lower()} data for {mon_label} in this range.")
     st.stop()
 
 hist["label"] = hist["thing"].map(pretty)
