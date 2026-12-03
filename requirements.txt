@@ -4,3 +4,4 @@ duckdb==1.4.1
 pyarrow==21.0.0
 dbt-core==1.10.22
 dbt-duckdb==1.10.0
+streamlit==1.68.0

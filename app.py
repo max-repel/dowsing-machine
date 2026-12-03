@@ -1,0 +1,371 @@
+"""Dowsing Machine: pick a Pokémon, see how its sets changed month by month.
+
+Run from the repo root:
+    .venv/Scripts/streamlit.exe run app.py
+
+Reads only the `presentation.rpt_*` tables that dbt builds, through parameterized
+queries (no user-written SQL), on a read-only DuckDB connection.
+"""
+
+import os
+import re
+
+import altair as alt
+import duckdb
+import pandas as pd
+import streamlit as st
+
+DB_PATH = os.environ.get("DOWSING_DB_PATH", "dowsing_machine.duckdb")
+
+# One entry per presentation table. Every rpt table has the same shape: a month x format
+# x cutoff x Pokémon grain, one row per thing used (move, item, ...), a usage_share and a
+# precomputed per-month rank. Only the column names differ.
+CATEGORIES = {
+    "Moves": {"table": "rpt_pokemon_moves_monthly", "name": "move_name", "rank": "move_rank"},
+    "Items": {"table": "rpt_pokemon_items_monthly", "name": "item_name", "rank": "item_rank"},
+    "Abilities": {"table": "rpt_pokemon_abilities_monthly", "name": "ability_name", "rank": "ability_rank"},
+    "Tera types": {"table": "rpt_pokemon_tera_types_monthly", "name": "tera_type", "rank": "tera_rank"},
+    "Natures": {"table": "rpt_pokemon_natures_monthly", "name": "nature_name", "rank": "nature_rank"},
+}
+
+# Categorical palette, in fixed slot order (blue, orange, aqua, yellow, magenta, green,
+# violet, red). Validated for colorblind separation between neighbours; 8 is the cap,
+# which is why "top N" stops at 8.
+PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+
+# A Pokémon below this usage rate appears on so few teams that its shares are noisy.
+LOW_USAGE = 0.01
+
+
+def pretty(name: str) -> str:
+    """PokeAPI slugs to display names: 'extreme-speed' -> 'Extreme Speed'."""
+    return " ".join(part.capitalize() for part in name.split("-"))
+
+
+def showdown_id(name: str) -> str:
+    """Same rule as the dbt to_showdown_id() macro: lowercase alphanumerics only."""
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def format_label(fmt: str) -> str:
+    """'gen9ou' -> 'Gen 9 OU', 'gen9vgc2025regg' -> 'Gen 9 VGC 2025 Reg G'."""
+    rest = fmt.removeprefix("gen9")
+    vgc = re.fullmatch(r"vgc(\d{4})(?:reg(?:ulation)?([a-z])|series(\d))", rest)
+    if vgc:
+        year, reg, series = vgc.groups()
+        return f"Gen 9 VGC {year} " + (f"Reg {reg.upper()}" if reg else f"Series {series}")
+    return f"Gen 9 {rest.capitalize() if rest == 'ubers' else rest.upper()}"
+
+
+# --- Data access ----------------------------------------------------------------------
+
+@st.cache_resource
+def connection() -> duckdb.DuckDBPyConnection:
+    # Read-only: the app never writes, and DuckDB allows any number of read-only
+    # connections, so the app doesn't block (or get blocked by) other readers.
+    return duckdb.connect(DB_PATH, read_only=True)
+
+
+def query(sql: str, params: list) -> pd.DataFrame:
+    # A cursor per query: Streamlit serves each browser session on its own thread, and a
+    # DuckDB connection object shouldn't be shared across threads, while cursors can.
+    return connection().cursor().execute(sql, params).df()
+
+
+@st.cache_data
+def formats() -> pd.DataFrame:
+    # The abilities table is the smallest rpt table and has a row for every Pokémon seen
+    # (a Pokémon's weight is the sum of its ability weights), so it is the cheapest
+    # place to read "what exists".
+    return query(
+        """
+        select format, list(distinct cutoff order by cutoff) as cutoffs,
+               count(distinct month) as months, max(month) as last_month
+        from presentation.rpt_pokemon_abilities_monthly
+        group by format
+        order by last_month desc, months desc, format
+        """,
+        [],
+    )
+
+
+@st.cache_data
+def pokemon_options(fmt: str, cutoff: int) -> pd.DataFrame:
+    df = query(
+        """
+        select smogon_pokemon, any_value(pokemon_name) as pokemon_name,
+               max(pokemon_usage_rate) as peak_usage, count(distinct month) as months
+        from presentation.rpt_pokemon_abilities_monthly
+        where format = ? and cutoff = ?
+        group by smogon_pokemon
+        order by peak_usage desc
+        """,
+        [fmt, cutoff],
+    )
+    # Labels: most Pokémon have a unique PokeAPI name, but all 17 Arceus types map to
+    # 'arceus'. For those, take the form from the Showdown ID ('arceusfire' -> Fire).
+    dupes = df["pokemon_name"].duplicated(keep=False)
+
+    def label(row) -> str:
+        base = pretty(row.pokemon_name)
+        if dupes[row.Index]:
+            form = row.smogon_pokemon.removeprefix(showdown_id(row.pokemon_name))
+            return f"{base}-{form.capitalize()}" if form else base
+        return base
+
+    df["label"] = [label(r) for r in df.itertuples()]
+    return df
+
+
+@st.cache_data
+def months_for(fmt: str, cutoff: int) -> list:
+    df = query(
+        """
+        select distinct month from presentation.rpt_pokemon_abilities_monthly
+        where format = ? and cutoff = ? order by month
+        """,
+        [fmt, cutoff],
+    )
+    return list(df["month"])
+
+
+@st.cache_data
+def pokemon_usage(fmt: str, cutoff: int, mon: str) -> pd.DataFrame:
+    return query(
+        """
+        select distinct month, pokemon_usage_rate, pokemon_usage_rank
+        from presentation.rpt_pokemon_abilities_monthly
+        where format = ? and cutoff = ? and smogon_pokemon = ?
+        order by month
+        """,
+        [fmt, cutoff, mon],
+    )
+
+
+@st.cache_data
+def category_history(category: str, fmt: str, cutoff: int, mon: str, start, end, top_n: int) -> pd.DataFrame:
+    """Every month of history, within the range, for the N things with the highest peak
+    share that were in the top N in at least one month of it.
+
+    Filtering to "top N in each month" would hide anything that was big for a while but
+    never at the top in the latest month (Tera Blast on Dragonite in 2025), and would cut
+    lines off whenever a thing dropped to rank N+1. So: pick the things first, then chart
+    their whole history. Over a long range many things pass "ever top N", so keep the N
+    with the highest peak (also keeps the chart within the 8-colour palette).
+    """
+    cfg = CATEGORIES[category]
+    # Table and column names come from the CATEGORIES dict above, never from the user;
+    # every user-chosen value goes in as a ? parameter.
+    sql = f"""
+        with in_range as (
+            select month, {cfg['name']} as thing, usage_share, {cfg['rank']} as thing_rank
+            from presentation.{cfg['table']}
+            where format = ? and cutoff = ? and smogon_pokemon = ?
+              and month between ? and ?
+        ),
+        picked as (
+            select thing, max(usage_share) as peak_share
+            from in_range
+            group by thing
+            having min(thing_rank) <= ?
+            order by peak_share desc, thing
+            limit ?
+        ),
+        -- Months where this category has data for this Pokémon. Inside those, a picked
+        -- thing with no row was simply not used: 0, so its line drops instead of jumping
+        -- across the gap. Outside them there is no data at all (the Pokémon wasn't in the
+        -- format, or Smogon didn't publish the category yet: Tera types start 2024-08),
+        -- which is "unknown", not 0, so those months get no rows.
+        months as (select distinct month from in_range)
+        select m.month, p.thing, coalesce(r.usage_share, 0) as usage_share, p.peak_share
+        from months m
+        cross join picked p
+        left join in_range r on r.month = m.month and r.thing = p.thing
+        order by m.month, p.peak_share desc
+    """
+    return query(sql, [fmt, cutoff, mon, start, end, top_n, top_n])
+
+
+# --- Page -----------------------------------------------------------------------------
+
+st.set_page_config(page_title="Dowsing Machine", page_icon=":material/insights:", layout="wide")
+st.title("Dowsing Machine")
+st.caption(
+    "How competitive Pokémon sets change over time, from Smogon's monthly usage stats "
+    "(Pokémon Showdown ladder, Gen 9)."
+)
+
+if not os.path.exists(DB_PATH):
+    st.error(f"Database not found at `{DB_PATH}`. Run the loaders and `dbt build` first.")
+    st.stop()
+
+fmts = formats()
+
+# Filters live in one row above the charts so the chart's context is always in view.
+c1, c2, c3, c4 = st.columns([2, 1.2, 2.2, 1.2])
+
+with c1:
+    fmt = st.selectbox(
+        "Format",
+        fmts["format"],
+        index=int(fmts.index[fmts["format"] == "gen9ou"][0]) if "gen9ou" in set(fmts["format"]) else 0,
+        format_func=format_label,
+    )
+
+cutoffs = [int(c) for c in fmts.loc[fmts["format"] == fmt, "cutoffs"].iloc[0]]
+with c2:
+    # Default to the second-highest cutoff (1695 in OU, 1630 elsewhere): skilled players,
+    # but still plenty of games. The top cutoff is a much smaller sample.
+    cutoff = st.selectbox(
+        "Rating cutoff",
+        cutoffs,
+        index=max(len(cutoffs) - 2, 0),
+        help=(
+            "Smogon weights each team by its player's rating. 0 counts every game equally "
+            f"(all players); {cutoffs[-1]} counts only the top of the ladder. Higher cutoffs "
+            "show what strong players use, from fewer games."
+        ),
+    )
+
+mons = pokemon_options(fmt, cutoff)
+with c3:
+    default_mon = "dragonite" if "dragonite" in set(mons["smogon_pokemon"]) else mons["smogon_pokemon"].iloc[0]
+    mon = st.selectbox(
+        "Pokémon",
+        mons["smogon_pokemon"],
+        index=int(mons.index[mons["smogon_pokemon"] == default_mon][0]),
+        format_func=dict(zip(mons["smogon_pokemon"], mons["label"])).get,
+        help="Sorted by peak usage in this format. Type to search.",
+    )
+mon_label = mons.loc[mons["smogon_pokemon"] == mon, "label"].iloc[0]
+
+with c4:
+    category = st.selectbox("Show", list(CATEGORIES))
+
+months = months_for(fmt, cutoff)
+c5, c6 = st.columns([3, 1])
+with c5:
+    if len(months) > 1:
+        start, end = st.select_slider(
+            "Months",
+            options=months,
+            value=(months[0], months[-1]),
+            format_func=lambda m: m.strftime("%b %Y"),
+        )
+    else:
+        start = end = months[0]
+with c6:
+    top_n = st.slider(
+        "Top N",
+        1,
+        len(PALETTE),
+        len(PALETTE),
+        help="Shows the N with the highest peak share in the range, so something big for only a few months still shows up.",
+    )
+
+# --- Pokémon usage --------------------------------------------------------------------
+
+usage = pokemon_usage(fmt, cutoff, mon)
+usage_in_range = usage[(usage["month"] >= start) & (usage["month"] <= end)]
+
+if usage_in_range.empty:
+    st.info(f"{mon_label} has no {format_label(fmt)} data between {start:%b %Y} and {end:%b %Y}.")
+    st.stop()
+
+latest = usage_in_range.iloc[-1]
+m1, m2, m3 = st.columns(3)
+m1.metric(f"Usage, {latest['month']:%b %Y}", f"{latest['pokemon_usage_rate']:.1%}")
+m2.metric("Usage rank", f"#{int(latest['pokemon_usage_rank'])}")
+m3.metric("Months with data", f"{len(usage_in_range)} of {sum(start <= m <= end for m in months)}")
+
+if usage_in_range["pokemon_usage_rate"].median() < LOW_USAGE:
+    st.warning(
+        f"{mon_label} is rare in {format_label(fmt)} (usually under {LOW_USAGE:.0%} of teams), "
+        "so the shares below come from few teams and jump around. Try a lower cutoff or "
+        "another format."
+    )
+
+# --- Category chart -------------------------------------------------------------------
+
+hist = category_history(category, fmt, cutoff, mon, start, end, top_n)
+if hist.empty:
+    st.info(f"No {category.lower()} data for {mon_label} in this range.")
+    st.stop()
+
+hist["label"] = hist["thing"].map(pretty)
+
+# Colour follows the thing, never its rank: slots go out by peak share in the range, so
+# a thing keeps its colour from month to month.
+order = hist.groupby("label")["usage_share"].max().sort_values(ascending=False).index.tolist()
+
+st.subheader(f"{mon_label}: {category.lower()} in {format_label(fmt)}, cutoff {cutoff}")
+CATEGORY_NOTES = {
+    "Moves": "Share of this Pokémon's teams running each move. A set has up to 4 moves, so shares add up to about 400%.",
+    "Items": "Share of this Pokémon's teams holding each item.",
+    "Abilities": "Share of this Pokémon's teams running each ability.",
+    "Tera types": "Share of this Pokémon's teams with each Tera type. Smogon's stats include Tera types from Aug 2024 on.",
+    "Natures": "Share of this Pokémon's teams with each nature (Smogon reports full EV spreads; these are summed by nature).",
+}
+st.caption(CATEGORY_NOTES[category])
+first_month = hist["month"].min()
+if first_month > usage_in_range["month"].min():
+    st.caption(f"No {category.lower()} data for {mon_label} before {first_month:%b %Y}.")
+
+hover = alt.selection_point(fields=["month"], nearest=True, on="pointerover", empty=False)
+base = alt.Chart(hist).encode(
+    x=alt.X("month:T", title=None, axis=alt.Axis(format="%b %Y", grid=False)),
+    y=alt.Y("usage_share:Q", title="Share of teams", axis=alt.Axis(format="%")),
+    color=alt.Color(
+        "label:N",
+        title=None,
+        scale=alt.Scale(domain=order, range=PALETTE[: len(order)]),
+        legend=alt.Legend(orient="top", labelLimit=200),
+    ),
+)
+lines = base.mark_line(strokeWidth=2)
+points = base.mark_point(filled=True, size=60).encode(
+    opacity=alt.condition(hover, alt.value(1), alt.value(0))
+)
+# An invisible rule per month catches the pointer; the visible crosshair follows it.
+rule = (
+    alt.Chart(hist)
+    .transform_pivot("label", value="usage_share", groupby=["month"])
+    .mark_rule(color="#999999")
+    .encode(
+        x="month:T",
+        opacity=alt.condition(hover, alt.value(0.6), alt.value(0)),
+        tooltip=[alt.Tooltip("month:T", title="Month", format="%b %Y")]
+        + [alt.Tooltip(f"{label}:Q", title=label, format=".1%") for label in order],
+    )
+    .add_params(hover)
+)
+st.altair_chart((lines + points + rule).properties(height=420), width="stretch")
+
+# A table view of the same numbers: exact values, and readable without colour.
+with st.expander("Table"):
+    table = (
+        hist.pivot(index="month", columns="label", values="usage_share")[order]
+        .sort_index(ascending=False)
+        .rename(index=lambda m: m.strftime("%Y-%m"))
+    )
+    st.dataframe(table.style.format("{:.1%}"), width="stretch")
+
+# --- Pokémon usage chart --------------------------------------------------------------
+
+st.subheader(f"{mon_label} usage in {format_label(fmt)}")
+st.caption("Share of all teams with this Pokémon. Big jumps usually mean a tier or ban change, not a trend.")
+usage_chart = (
+    alt.Chart(usage_in_range)
+    .mark_line(strokeWidth=2, color=PALETTE[0], point=alt.OverlayMarkDef(size=40, color=PALETTE[0]))
+    .encode(
+        x=alt.X("month:T", title=None, axis=alt.Axis(format="%b %Y", grid=False)),
+        y=alt.Y("pokemon_usage_rate:Q", title="Usage", axis=alt.Axis(format="%")),
+        tooltip=[
+            alt.Tooltip("month:T", title="Month", format="%b %Y"),
+            alt.Tooltip("pokemon_usage_rate:Q", title="Usage", format=".1%"),
+            alt.Tooltip("pokemon_usage_rank:Q", title="Rank"),
+        ],
+    )
+    .properties(height=220)
+)
+st.altair_chart(usage_chart, width="stretch")
