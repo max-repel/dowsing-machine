@@ -1,556 +1,230 @@
-import duckdb
-import json
-from pathlib import Path
-import pandas as pd
-import requests
-from bs4 import BeautifulSoup
-from datetime import datetime
+"""Load Smogon's monthly usage stats (chaos JSON) into DuckDB with dlt.
+
+Source: https://www.smogon.com/stats/<YYYY-MM>/chaos/<format>-<cutoff>.json
+Each file covers one format (e.g. gen9ou) at one rating cutoff (0, 1500, 1630/1695,
+1760/1825) for one month.
+
+Design choices:
+- Raw names are kept exactly as Smogon writes them ("Landorus-Therian", "choicescarf").
+  Matching to PokeAPI IDs happens later in dbt, so fixing a name mapping never
+  requires downloading anything again.
+- Raw counts/weights only. Percentages are computed in dbt.
+- Incremental by file: a published month never changes, so the pipeline remembers
+  which files it has loaded (in dlt state) and only downloads new ones. The state is
+  saved only when a run succeeds, so a failed run is simply retried next time.
+- Smogon's dicts with data-dependent keys ({"intimidate": 123.4, ...}) are turned
+  into rows, one table per section, all keyed by (month, format, cutoff, pokemon).
+
+Usage:
+    python load_smogon.py                                # every month since START_MONTH
+    python load_smogon.py --start 2025-10 --end 2025-10  # one month, for quick tests
+"""
+
+import argparse
 import re
-import orjson
-import aiohttp
-import asyncio
-from urllib.parse import urljoin
+from datetime import date
+from typing import Optional
 
+import dlt
+import pyarrow as pa
+from dlt.sources.helpers import requests
 
-PARQUET_DIR = Path("./parquet")
-PARQUET_DIR.mkdir(exist_ok=True)
+STATS_URL = "https://www.smogon.com/stats/"
+START_MONTH = "2022-11"  # first month with Gen 9 stats
 
-BASE_URL = "https://www.smogon.com/stats/"
-tiers = ["ou", "uu", "ru", "nu", "pu", "zu", "vgc", "double", "ubers", "mono", "1v1"]
-con = duckdb.connect("dowsing-machine.duckdb")
+# Formats to load, as regexes that must match the whole format name.
+FORMATS = [
+    r"gen9(ou|ubers|uu|ru|nu|pu|zu|lc)",
+    r"gen9vgc20\d\d[a-z0-9]*?(?<!bo3)",  # VGC regulations, excluding best-of-3 duplicates
+]
 
+# Only plain monthly folders. Smogon also has special ones such as 2020-11-H1 and
+# 2023-09-DLC1 (half months, post-DLC splits), which would double-count battles.
+MONTH_LINK = re.compile(r'href="(\d{4}-\d{2})/"')
+FILE_LINK = re.compile(r'href="([a-z0-9]+)-(\d+)\.json"')
 
-# con.execute("DROP SEQUENCE IF EXISTS seq_metagame;")
-# con.execute("""
-# DROP TABLE IF EXISTS metagames;
-# """)
-# quit()
-
-con.execute("CREATE SEQUENCE IF NOT EXISTS seq_metagame START WITH 1;")
-
-# Create table
-con.execute("""
-CREATE TABLE IF NOT EXISTS metagames (
-    metagame_id INTEGER PRIMARY KEY DEFAULT NEXTVAL('seq_metagame'),
-    full_metagame TEXT UNIQUE,
-    metagame TEXT,
-    generation INTEGER,
-    cutoff INTEGER
-);
-""")
-
-# Helpers
-def normalize_name(name):
-    name = name.lower().replace(" ", "-").replace("'", "").replace(".", "").replace("%", "").replace(":", "")
-    if "--" in name:
-        name = name.split("--")[0]
-    return name
-
-def fetch_smogon_months():
-    url = "https://www.smogon.com/stats/"
-    resp = requests.get(url)
-    resp.raise_for_status()
-
-    soup = BeautifulSoup(resp.text, "html.parser")
-
-    months = []
-
-    for link in soup.find_all("a"):
-        href = link.get("href", "")
-        if href.endswith("/") and href[0].isdigit():
-            months.append(href[:-1])
-
-    return months
-
-
-def build_cache(con, table_name, id_col, name_col="name"):
-    if con.execute(f"SELECT COUNT(*) FROM information_schema.tables WHERE table_name = '{table_name}'").fetchone()[0] == 0:
-        return {}
-    res = con.execute(f"SELECT {id_col}, {name_col} FROM {table_name}").fetchall()
-    return {name: _id for _id, name in res}
-
-
-
-# My own list of months to test smaller data
-# months = ['2015-01', '2015-06', '2016-01', '2016-06', '2017-01', '2017-06', '2018-01', '2018-06', '2019-01', '2019-06',
-# '2020-01', '2020-06', '2021-01', '2021-06', '2022-01', '2022-06', '2023-01', '2023-06', '2024-01', '2024-06', '2025-01', '2025-06']
-
-months = fetch_smogon_months()
-
-
-variants = {
-    "indeedee": "indeedee-male",
-    "indeedee-f": "indeedee-female",
-    "meowstic": "meowstic-male",
-    "meowstic-f" : "meowstic-female",
-    "basculegion": "basculegion-male",
-    "basculegion-f": "basculegion-female",
-    "oinkologne": "oinkologne-male",
-    "oinkologne-f": "oinkologne-female",
-    "ogerpon-hearthflame": "ogerpon-hearthflame-mask",
-    "ogerpon-wellspring": "ogerpon-wellspring-mask",
-    "ogerpon-cornerstone": "ogerpon-cornerstone-mask",
-    "tornadus": "tornadus-incarnate",
-    "landorus": "landorus-incarnate",
-    "thundurus": "thundurus-incarnate",
-    "enamorus": "enamorus-incarnate",
-    "tatsugiri": "tatsugiri-curly",
-    "urshifu": "urshifu-rapid-strike",
-    "maushold": "maushold-family-of-four",
-    "meloetta" : "meloetta-aria",
-    "necrozma-dawn-wings" : "necrozma-dawn",
-    "necrozma-dusk-mane" : "necrozma-dusk",
-    "giratina": "giratina-altered",
-    "palafin": "palafin-hero",
-    "tauros-paldea-blaze": "tauros-paldea-blaze-breed",
-    "tauros-paldea-combat": "tauros-paldea-combat-breed",
-    "tauros-paldea-aqua": "tauros-paldea-aqua-breed",
-    "dudunsparce" : "dudunsparce-three-segment",
-    "keldeo": "keldeo-ordinary",
-    "mimikyu": "mimikyu-disguised",
-    "mimikyu-totem": "mimikyu-totem-disguised",
-    "arceus-bug": "arceus",
-    "arceus-dark": "arceus",
-    "arceus-dragon": "arceus",
-    "arceus-electric": "arceus",
-    "arceus-fairy": "arceus",
-    "arceus-fighting": "arceus",
-    "arceus-fire": "arceus",
-    "arceus-flying": "arceus",
-    "arceus-ghost": "arceus",
-    "arceus-grass": "arceus",
-    "arceus-ground": "arceus",
-    "arceus-ice": "arceus",
-    "arceus-poison": "arceus",
-    "arceus-psychic": "arceus",
-    "arceus-rock": "arceus",
-    "arceus-steel": "arceus",
-    "arceus-water": "arceus",
-    "toxtricity": "toxtricity-amped",
-    "minior" : "minior-red",
-    "lycanroc" : "lycanroc-midday",
-    "morpeko" : "morpeko-full-belly",
-    "shaymin" : "shaymin-land",
-    "eiscue" : "eiscue-noice",
-    "deoxys" : "deoxys-normal",
-    "squawkabilly" : "squawkabilly-green-plumage",
-    "basculin" : "basculin-red-striped",
-    "oricorio" : 'oricorio-baile',
-    "darmanitan" : 'darmanitan-standard',
-    "gourgeist" : "gourgeist-average",
-    "zygarde" : 'zygarde-50',
-    "silvally-bug": "silvally",
-    "silvally-dark": "silvally",
-    "silvally-dragon": "silvally",
-    "silvally-electric": "silvally",
-    "silvally-fairy": "silvally",
-    "silvally-fighting": "silvally",
-    "silvally-fire": "silvally",
-    "silvally-flying": "silvally",
-    "silvally-ghost": "silvally",
-    "silvally-grass": "silvally",
-    "silvally-ground": "silvally",
-    "silvally-ice": "silvally",
-    "silvally-poison": "silvally",
-    "silvally-psychic": "silvally",
-    "silvally-rock": "silvally",
-    "silvally-steel": "silvally",
-    "silvally-water": "silvally",
-    "aegislash" : "aegislash-shield",
-    "wishiwashi" : "wishiwashi-school",
-    "nidoranf" : "nidoran-f",
-    "nidoranm" : "nidoran-m",
-    "pumpkaboo" : "pumpkaboo-average",
-    "wormadam" : "wormadam-plant",
-    "marowak-alola-totem" : "marowak-totem",
-    "darmanitan-galar" : "darmanitan-galar-standard",
-    "rockruff-dusk" : "rockruff-own-tempo",
-    "xerneas-neutral" : "xerneas"
+# chaos JSON section -> (table name, column for the dict key, column for the value)
+WEIGHTED_SECTIONS = {
+    "Abilities": ("smogon_abilities", "ability", "weight"),
+    "Items": ("smogon_items", "item", "weight"),
+    "Moves": ("smogon_moves", "move", "weight"),
+    "Tera Types": ("smogon_tera_types", "tera_type", "weight"),
+    "Spreads": ("smogon_spreads", "spread", "weight"),  # "Jolly:0/252/0/0/4/252"
+    "Teammates": ("smogon_teammates", "teammate", "weight"),
 }
 
-item_variants = {
-    "leek" : "stick",
-    "miracleberry" : "lumberry",
-    "mintberry" : "chestoberry",
-    "goldberry" : "sitrusberry",
-    "pinkbow" : "silkscarf",
-    "polkadotbow" : "silkscarf",
-    "przcureberry" : "cheriberry",
-    "mysteryberry" : "leppaberry",
-    "psncureberry" : "pechaberry",
-    "bitterberry" : "persimberry",
-    "iceberry" : "rawstberry",
-    "burntberry" : "aspearberry",
-    "berry" : "oranberry",
-    "mail" : "likemail",
-    'psychiumz': 'psychiumzheld',
-    'decidiumz': 'decidiumzheld',
-    'pikashuniumz': 'pikashuniumzheld',
-    'normaliumz': 'normaliumzheld',
-    'flyiniumz': 'flyiniumzheld',
-    'fairiumz': 'fairiumzheld',
-    'marshadiumz': 'marshadiumzheld',
-    'eeviumz': 'eeviumzheld',
-    'pikaniumz': 'pikaniumzheld',
-    'wateriumz': 'wateriumzheld',
-    'electriumz': 'electriumzheld',
-    'ghostiumz': 'ghostiumzheld',
-    'grassiumz': 'grassiumzheld',
-    'buginiumz': 'buginiumzheld',
-    'iciumz': 'iciumzheld',
-    'mewniumz': 'mewniumzheld',
-    'inciniumz': 'inciniumzheld',
-    'rockiumz': 'rockiumzheld',
-    'fightiniumz': 'fightiniumzheld',
-    'poisoniumz': 'poisoniumzheld',
-    'mimikiumz': 'mimikiumzheld',
-    'firiumz': 'firiumzheld',
-    'aloraichiumz': 'aloraichiumzheld',
-    'tapuniumz': 'tapuniumzheld',
-    'lycaniumz': 'lycaniumzheld',
-    'snorliumz': 'snorliumzheld',
-    'primariumz': 'primariumzheld',
-    'lunaliumz': 'lunaliumzheld',
-    'kommoniumz': 'kommoniumzheld',
-    'groundiumz': 'groundiumzheld',
-    'steeliumz': 'steeliumzheld',
-    'solganiumz': 'solganiumzheld',
-    'darkiniumz': 'darkiniumzheld',
-    'ultranecroziumz': 'ultranecroziumzheld',
-    'dragoniumz': 'dragoniumzheld'
-}
 
-pokemon_cache = build_cache(con, "pokemon", "pokemon_id")
-item_cache = build_cache(con, "items", "item_id", "normalized_name")
-move_cache = build_cache(con, "moves", "move_id", "normalized_name")
-ability_cache = build_cache(con, "abilities", "ability_id", "normalized_name")
-type_cache = build_cache(con, "pokemon_types_def", "type_id")
-nature_cache = build_cache(con, "natures", "nature_id")
+def list_months(start: str, end: Optional[str]) -> list[str]:
+    html = requests.get(STATS_URL).text
+    months = sorted(set(MONTH_LINK.findall(html)))
+    return [m for m in months if m >= start and (end is None or m <= end)]
 
-# Writer for parquet folders
-def write_table(name, columns, rows, month_str):
 
-    if not rows:
-        return
+def list_chaos_files(month: str, format_patterns: list[str]) -> list[dict]:
+    url = f"{STATS_URL}{month}/chaos/"
+    html = requests.get(url).text
+    patterns = [re.compile(p) for p in format_patterns]
+    return [
+        {"month": month, "format": fmt, "cutoff": int(cutoff), "url": f"{url}{fmt}-{cutoff}.json"}
+        for fmt, cutoff in FILE_LINK.findall(html)
+        if any(p.fullmatch(fmt) for p in patterns)
+    ]
 
-    table_folder = PARQUET_DIR / name
-    table_folder.mkdir(parents=True, exist_ok=True)
 
-    df = pd.DataFrame(rows, columns=columns)
+@dlt.resource(name="chaos_files", selected=False)
+def chaos_files(start_month: str, end_month: Optional[str], format_patterns: list[str]):
+    """Yield every matching chaos file that hasn't been loaded yet."""
+    state = dlt.current.resource_state()
+    loaded = set(state.setdefault("loaded_files", []))
 
-    # File is named by month (2025-01.parquet)
-    path = table_folder / f"{month_str}.parquet"
+    for month in list_months(start_month, end_month):
+        for file in list_chaos_files(month, format_patterns):
+            key = f"{file['month']}/{file['format']}-{file['cutoff']}"
+            if key in loaded:
+                continue
+            yield file
+            # Saved to state only when the whole run is loaded successfully.
+            state["loaded_files"].append(key)
 
-    df.to_parquet(path, index=False)
 
-    # Create a view that reads ALL monthly parquet files for this table
-    con.execute(
-        f"""
-        CREATE OR REPLACE VIEW {name} AS
-        SELECT * FROM read_parquet('{(table_folder / "*.parquet").as_posix()}');
-        """
+def parse_check(value) -> tuple:
+    """Return (n, p, d) for one Checks and Counters entry.
+
+    n = matchups between the two Pokémon (rating-weighted above cutoff 0)
+    p = share of those where the counter KO'd the Pokémon or forced it out
+    d = standard deviation of p (Smogon ranks counters by p - 4d)
+
+    Smogon stored this as a list [n, p, d] until 2026-02 and as a dict
+    {"n": ..., "p": ..., "d": ...} from 2026-03 on.
+    """
+    if isinstance(value, dict):
+        return value["n"], value["p"], value["d"]
+    n, p, d = value
+    return n, p, d
+
+
+def to_arrow(file: dict, columns: dict) -> pa.Table:
+    """Build an Arrow table from column lists, adding the file's month/format/cutoff."""
+    n = len(next(iter(columns.values())))
+    month = date.fromisoformat(f"{file['month']}-01")
+    return pa.table(
+        {
+            "month": pa.array([month] * n, pa.date32()),
+            "format": pa.array([file["format"]] * n, pa.string()),
+            "cutoff": pa.array([file["cutoff"]] * n, pa.int32()),
+            **columns,
+        }
     )
 
 
+@dlt.transformer(write_disposition="append", parallelized=True)
+def chaos_stats(file: dict):
+    """Download one chaos file and turn it into Arrow tables, one per smogon_* table.
 
+    One file is ~500k rows (mostly spreads and teammates). Arrow tables go straight
+    to Parquet, skipping dlt's row-by-row normalization of Python dicts, which was
+    far too slow at this size.
+    """
+    data = requests.get(file["url"]).json()
+    info = data["info"]
 
-# Async json get
-async def get_json_file_urls(month):
-    base = f"https://www.smogon.com/stats/{month}/chaos/"
-    async with aiohttp.ClientSession() as session:
-        async with session.get(base) as resp:
-            resp.raise_for_status()
-            html = await resp.text()
-    soup = BeautifulSoup(html, "html.parser")
-    urls = []
-    for a in soup.find_all("a", href=True):
-        href = a["href"].lower()
-        if not href.endswith(".json"):
-            continue
-        if "cap" in href or "metronome" in href or "random" in href or "challenge" in href or "hack" in href or "custom" in href:
-            continue
-        if not any(tier in href for tier in tiers):
-            continue
-        urls.append(urljoin(base, a["href"]))
-    return urls
+    yield dlt.mark.with_table_name(
+        to_arrow(
+            file,
+            {
+                "num_battles": pa.array([info["number of battles"]], pa.int64()),
+                "cutoff_deviation": pa.array([info.get("cutoff deviation")], pa.float64()),
+                "team_type": pa.array([info.get("team type")], pa.string()),
+                "source_url": pa.array([file["url"]], pa.string()),
+            },
+        ),
+        "smogon_formats",
+    )
 
-async def fetch_json(session, url):
-    try:
-        async with session.get(url) as resp:
-            resp.raise_for_status()
-            content = await resp.read()
-            return url, orjson.loads(content)
-    except Exception as e:
-        print(f"Error fetching {url}: {e}")
-        return url, None
+    usage = {c: [] for c in ["pokemon", "raw_count", "usage", "players", "gxe_top", "gxe_99", "gxe_95"]}
+    sections = {table: ([], [], []) for table, _, _ in WEIGHTED_SECTIONS.values()}  # pokemon, name, weight
+    checks = ([], [], [], [], [])  # pokemon, counter, n, p, d (see parse_check)
 
-async def fetch_month_jsons(month, max_concurrent=20):
-    urls = await get_json_file_urls(month)
-    semaphore = asyncio.Semaphore(max_concurrent)
-    results = []
+    for pokemon, stats in data["data"].items():
+        ceiling = stats.get("Viability Ceiling") or [None] * 4
+        for col, value in zip(usage, [pokemon, stats.get("Raw count"), stats.get("usage"), *ceiling]):
+            usage[col].append(value)
 
-    async with aiohttp.ClientSession() as session:
-        async def sem_fetch(url):
-            async with semaphore:
-                return await fetch_json(session, url)
+        for section, (table, _, _) in WEIGHTED_SECTIONS.items():
+            pokemons, names, weights = sections[table]
+            for name, weight in (stats.get(section) or {}).items():
+                pokemons.append(pokemon)
+                names.append(name)
+                weights.append(weight)
 
-        tasks = [sem_fetch(url) for url in urls]
-        for future in asyncio.as_completed(tasks):
-            url, data = await future
-            results.append((url, data))
-            print(f"[{len(results)}/{len(urls)}] Fetched {url}")
+        for counter, value in (stats.get("Checks and Counters") or {}).items():
+            for col, v in zip(checks, [pokemon, counter, *parse_check(value)]):
+                col.append(v)
 
-    return results
+    yield dlt.mark.with_table_name(
+        to_arrow(
+            file,
+            {
+                "pokemon": pa.array(usage["pokemon"], pa.string()),
+                "raw_count": pa.array(usage["raw_count"], pa.int64()),
+                "usage": pa.array(usage["usage"], pa.float64()),  # weighted share of teams, 0-1
+                "viability_players": pa.array(usage["players"], pa.int64()),
+                "viability_gxe_top": pa.array(usage["gxe_top"], pa.int32()),
+                "viability_gxe_99": pa.array(usage["gxe_99"], pa.int32()),
+                "viability_gxe_95": pa.array(usage["gxe_95"], pa.int32()),
+            },
+        ),
+        "smogon_usage",
+    )
 
-def get_generation_from_metagame(metagame):
-    m = re.match(r"gen([1-9])", metagame.lower())
-    return int(m.group(1)) if m else 6
-
-def get_or_create_metagame_id(con, full_metagame, metagame, cutoff, generation):
-
-    # row = con.execute(
-    #     "SELECT metagame_id FROM metagames WHERE full_metagame = ?",
-    #     [full_metagame],
-    # ).fetchone()
-
-    # if row is not None:
-    #     return row[0]
-
-    # new_id = con.execute("SELECT nextval('seq_metagame')").fetchone()[0]
-    # con.execute(
-    #     """
-    #     INSERT INTO metagames_test (metagame_id, full_metagame, metagame, cutoff, generation)
-    #     VALUES (?, ?, ?, ?, ?)
-    #     """,
-    #     [new_id, full_metagame, metagame, cutoff, generation],
-    # )
-
-    # return new_id
-    row = con.execute(
-        "SELECT metagame_id FROM metagames WHERE full_metagame = ?",
-        [full_metagame],
-    ).fetchone()
-
-    if row:
-        return row[0]
-
-    try:
-        con.execute("""
-            INSERT INTO metagames (full_metagame, metagame, cutoff, generation)
-            VALUES (?, ?, ?, ?)
-        """, [full_metagame, metagame, cutoff, generation])
-    except Exception:
-        # Another thread inserted it at the same moment
-        pass
-
-    row = con.execute("""
-        SELECT metagame_id FROM metagames WHERE full_metagame = ?
-    """, [full_metagame]).fetchone()
-
-    return row[0]
-
-
-
-
-# Load each month
-def process_jsons(month, json_files_data):
-    battle_formats_rows = []
-    monthly_stats_rows = []
-    pokemon_usage_rows = []
-    smogon_abilities_rows = []
-    smogon_items_rows = []
-    smogon_moves_rows = []
-    smogon_teammates_rows = []
-    smogon_teras_rows = []
-    smogon_natures_rows = []
-    smogon_checks_rows = []
-    monthly_stats_seen = set()
-
-    battle_formats_dict = {}
-    month_date = month + "-01"
-
-    missed_pokemon = set()
-    missed_items = set()
-    missed_abilities = set()
-    missed_moves = set()
-
-    for url, data in json_files_data:
-        if data is None:
-            continue
-
-        # Battle format
-        metagame = data['info']['metagame']
-        if not metagame.startswith("gen"):
-            metagame = "gen6" + metagame
-
-        generation = get_generation_from_metagame(metagame)
-
-        cutoff = str(int(data['info']['cutoff']))
-        full_metagame = f"{metagame}-{cutoff}"
-        num_battles = data['info']['number of battles']
-
-        # if full_metagame not in battle_formats_dict:
-        #     battle_format_id = len(battle_formats_dict) + 1
-        #     battle_formats_dict[full_metagame] = battle_format_id
-        #     battle_formats_rows.append((battle_format_id, full_metagame, metagame, cutoff, generation))
-        # else:
-        #     battle_format_id = battle_formats_dict[full_metagame]
-
-
-        # if metagame not in monthly_stats_seen:
-        #     monthly_stats_rows.append((metagame, month_date, num_battles))
-        #     monthly_stats_seen.add(metagame)
-
-        metagame_id = get_or_create_metagame_id(con, full_metagame, metagame, cutoff, generation)
-
-        if metagame not in monthly_stats_seen:
-            monthly_stats_rows.append((metagame_id, metagame, month_date, num_battles))
-            monthly_stats_seen.add(metagame)
-
-        # Set to remove duplicates from inverse entries for smogon_teammates
-        seen_pairs = set()
-
-        for pokemon_name, pokemon_data in data["data"].items():
-            normalized = normalize_name(pokemon_name)
-            if normalized in variants:
-                normalized = variants[normalized]
-            pokemon_id = pokemon_cache.get(normalized)
-
-            if not pokemon_id:
-                missed_pokemon.add(normalized)
-            # Pokemon usage
-
-            if "Viability Ceiling" in pokemon_data:
-
-                viability = pokemon_data["Viability Ceiling"]
-                players_used, gxe_top, gxe_99, gxe_95 = viability
-            else:
-                viability = [0,0,0,0]
-                players_used, gxe_top, gxe_99, gxe_95 = viability
-            raw_count = pokemon_data.get('Raw count')
-            usage_percent = pokemon_data.get('usage')
-            if usage_percent is not None:
-                usage_percent *= 100
-            else:
-                usage_percent = (raw_count / (num_battles * 2)) * 100
-
-            pokemon_usage_rows.append(
-                (pokemon_id, raw_count, usage_percent, players_used, gxe_top, gxe_99, gxe_95, metagame_id, month_date)
+    for table, key_col, value_col in WEIGHTED_SECTIONS.values():
+        pokemons, names, weights = sections[table]
+        if pokemons:
+            yield dlt.mark.with_table_name(
+                to_arrow(
+                    file,
+                    {
+                        "pokemon": pa.array(pokemons, pa.string()),
+                        key_col: pa.array(names, pa.string()),
+                        value_col: pa.array(weights, pa.float64()),
+                    },
+                ),
+                table,
             )
 
-            # Abilities
-            if "Abilities" in pokemon_data:
-                total_count = sum(pokemon_data["Abilities"].values())
-                for ability_name, ability_count in pokemon_data["Abilities"].items():
-                    ability_id = ability_cache.get(ability_name)
-                    if not ability_id:
-                        missed_abilities.add(ability_name)
-                    ability_perc = (ability_count / total_count) * 100 if total_count else 0
-                    smogon_abilities_rows.append(
-                        (pokemon_id, ability_id, ability_count, ability_perc, month_date, full_metagame, metagame_id)
-                    )
+    if checks[0]:
+        pokemons, counters, matchups, rates, std_devs = checks
+        yield dlt.mark.with_table_name(
+            to_arrow(
+                file,
+                {
+                    "pokemon": pa.array(pokemons, pa.string()),
+                    "counter": pa.array(counters, pa.string()),
+                    "matchups": pa.array(matchups, pa.float64()),
+                    "ko_or_switch_rate": pa.array(rates, pa.float64()),
+                    "std_dev": pa.array(std_devs, pa.float64()),
+                },
+            ),
+            "smogon_checks_counters",
+        )
 
-            # Items
-            if "Items" in pokemon_data:
-                total_count = sum(pokemon_data["Items"].values())
-                for item_name, item_count in pokemon_data["Items"].items():
-                    if item_name in item_variants:
-                        item_name = item_variants[item_name]
-                    if not item_name or item_name.lower() in ("nothing", "empty", "berserkgene", "metalalloy") or item_count == 0:
-                        continue
-                    item_id = item_cache.get(item_name)
-                    if item_id is None and item_name not in missed_items:
-                        missed_items.add(item_name)
-                    item_perc = (item_count / total_count) * 100 if total_count else 0
-                    smogon_items_rows.append((pokemon_id, item_id, item_count, item_perc, month_date, full_metagame, metagame_id))
 
-            # Moves
-            if "Moves" in pokemon_data:
-                total_count = sum(pokemon_data["Moves"].values())
-                for move_name, move_count in pokemon_data["Moves"].items():
-                    if not move_name or move_name.lower() == "" or move_count == 0:
-                        continue
-                    if move_name == 'visegrip':
-                        move_name = 'vicegrip'
-                    move_id = move_cache.get(move_name)
-                    if move_id is None and move_name not in missed_moves:
-                        missed_moves.add(move_name)
-                    move_perc = (move_count / (total_count / 4)) * 100
-                    smogon_moves_rows.append((pokemon_id, move_id, move_count, move_perc, month_date, full_metagame, metagame_id))
+@dlt.source(name="smogon")
+def smogon_source(start_month: str = START_MONTH, end_month: Optional[str] = None, formats: Optional[list[str]] = None):
+    return chaos_files(start_month, end_month, formats or FORMATS) | chaos_stats
 
-            # Teammates
-            if "Teammates" in pokemon_data:
-                for teammate_name, teammate_count in pokemon_data["Teammates"].items():
-                    normalized_teammate = normalize_name(teammate_name)
-                    if normalized_teammate in variants:
-                        normalized_teammate = variants[normalized_teammate]
-                    teammate_id = pokemon_cache.get(normalized_teammate)
-                    if not teammate_id or teammate_id == pokemon_id or not pokemon_id:
-                        continue
-                    id1, id2 = sorted([pokemon_id, teammate_id])
-                    key = (id1, id2, month_date, full_metagame)
-                    if key in seen_pairs:
-                        continue
-                    seen_pairs.add(key)
-                    smogon_teammates_rows.append((id1, id2, teammate_count, month_date, full_metagame, metagame_id))
 
-            # Tera types
-            if "Tera Types" in pokemon_data:
-                total_count = sum(pokemon_data["Tera Types"].values())
-                for type_name, type_count in pokemon_data["Tera Types"].items():
-                    type_id = type_cache.get(type_name)
-                    type_perc = (type_count / total_count) * 100 if total_count else 0
-                    smogon_teras_rows.append((pokemon_id, type_id, type_count, type_perc, month_date, full_metagame, metagame_id))
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--start", default=START_MONTH, help="first month, YYYY-MM")
+    parser.add_argument("--end", default=None, help="last month, YYYY-MM (default: latest)")
+    args = parser.parse_args()
 
-            # Natures
-            if "Spreads" in pokemon_data:
-                nature_counts = {}
-                for spread, count in pokemon_data["Spreads"].items():
-                    nature = spread.split(":")[0]
-                    nature_counts[nature] = nature_counts.get(nature, 0) + count
-                total_count = sum(nature_counts.values())
-                for nature_name, nature_count in nature_counts.items():
-                    nature_id = nature_cache.get(normalize_name(nature_name))
-                    nature_perc = (nature_count / total_count) * 100 if total_count else 0
-                    smogon_natures_rows.append((pokemon_id, nature_id, nature_count, nature_perc, month_date, full_metagame, metagame_id))
-
-            # Checks
-            if "Checks and Counters" in pokemon_data:
-                for check_name, check_arr in pokemon_data["Checks and Counters"].items():
-                    if not check_name or check_name.lower() == "empty":
-                        continue
-                    normalized_check = normalize_name(check_name)
-                    if normalized_check in variants:
-                        normalized_check = variants[normalized_check]
-                    check_id = pokemon_cache.get(normalized_check)
-                    check_count, check_perc, check_sd = check_arr
-                    check_perc *= 100
-                    smogon_checks_rows.append((pokemon_id, check_id, check_count, check_perc, check_sd, month_date, full_metagame, metagame_id))
-
-    # Writer
-
-    #write_table("battle_formats", ["battle_format_id", "full_metagame", "name", "cutoff", "generation"], battle_formats_rows, month)
-    write_table("monthly_stats", ["metagame_id","metagame", "month", "num_battles"], monthly_stats_rows, month)
-    write_table("pokemon_usage", ["pokemon_id","raw_count","usage_percent","players_used","gxe_top","gxe_99","gxe_95","metagame_id","month"], pokemon_usage_rows, month)
-    write_table("smogon_abilities", ["pokemon_id","ability_id","ability_count","ability_perc","month","metagame","metagame_id"], smogon_abilities_rows, month)
-    write_table("smogon_items", ["pokemon_id","item_id","item_count","item_perc","month","metagame","metagame_id"], smogon_items_rows, month)
-    write_table("smogon_moves", ["pokemon_id","move_id","move_count","move_perc","month","metagame","metagame_id"], smogon_moves_rows, month)
-    write_table("smogon_teammates", ["pokemon_id","teammate_id","teammate_count","month","metagame","metagame_id"], smogon_teammates_rows, month)
-    write_table("smogon_teras", ["pokemon_id","type_id","type_count","type_perc","month","metagame","metagame_id"], smogon_teras_rows, month)
-    write_table("smogon_natures", ["pokemon_id","nature_id","nature_count","nature_perc","month","metagame","metagame_id"], smogon_natures_rows, month)
-    write_table("smogon_checks", ["pokemon_id","check_id","check_count","check_perc","check_sd","month","metagame","metagame_id"], smogon_checks_rows, month)
-
-    # Check data that I missed
-    print("missed pokemon: ", missed_pokemon)
-    print("missed items: ", missed_items)
-    print("missed abilities", missed_abilities)
-    print("missed moves", missed_moves)
-
-async def main(months):
-    for month in months:
-        print(f"\nProcessing month: {month}")
-        json_files_data = await fetch_month_jsons(month)
-        process_jsons(month, json_files_data)
-
-# Run main
-asyncio.run(main(months))
+    pipeline = dlt.pipeline(
+        pipeline_name="smogon",
+        destination=dlt.destinations.duckdb("dowsing_machine.duckdb"),
+        dataset_name="smogon_raw",
+        progress="log",
+    )
+    load_info = pipeline.run(smogon_source(args.start, args.end))
+    print(load_info)

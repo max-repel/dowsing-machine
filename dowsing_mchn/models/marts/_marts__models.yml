@@ -1,0 +1,206 @@
+version: 2
+
+# Star schema for analysis.
+#   Dimensions: dim_pokemon, dim_move, dim_item, dim_ability, dim_format
+#   Facts (monthly, per format and rating cutoff): fct_usage_monthly and the
+#   per-Pokémon breakdowns (moves, items, abilities, tera types, natures,
+#   teammates, checks/counters), plus fct_format_monthly.
+#
+# usage_share columns are "share of this Pokémon's teams" (0-1), computed against
+# int_smogon__pokemon_weights. Shares above 1 would mean a broken denominator.
+
+models:
+  # ---------- dimensions ----------
+  - name: dim_pokemon
+    description: One row per Pokémon form, with typing, base stats, abilities and flags.
+    columns:
+      - name: pokemon_id
+        data_tests: [unique, not_null]
+      - name: type_1
+        data_tests: [not_null]
+      - name: base_stat_total
+        data_tests: [not_null]
+      - name: generation_id
+        description: Generation the species was introduced in.
+      - name: is_fully_evolved
+        description: False if another species evolves from this one.
+
+  - name: dim_move
+    columns:
+      - name: move_id
+        data_tests: [unique, not_null]
+
+  - name: dim_item
+    columns:
+      - name: item_id
+        data_tests: [unique, not_null]
+
+  - name: dim_ability
+    columns:
+      - name: ability_id
+        data_tests: [unique, not_null]
+
+  - name: dim_nature
+    description: One row per nature, with the stat it raises and lowers (null for neutral natures).
+    columns:
+      - name: nature_id
+        data_tests: [unique, not_null]
+      - name: nature_name
+        data_tests: [unique, not_null]
+
+  - name: dim_format
+    description: One row per Smogon format, with the months and rating cutoffs it has stats for.
+    columns:
+      - name: format
+        data_tests: [unique, not_null]
+
+  # ---------- facts ----------
+  - name: fct_format_monthly
+    description: Battles played per format, rating cutoff and month.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "month || '-' || format || '-' || cutoff"
+    columns:
+      - name: format
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_format')
+                field: format
+
+  - name: fct_usage_monthly
+    description: >
+      Usage per Smogon Pokémon name, month, format and cutoff, with month-over-month
+      change. pokemon_id isn't unique per month (Arceus forms all map to arceus);
+      sum usage_rate for per-pokemon_id totals.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "month || '-' || format || '-' || cutoff || '-' || smogon_pokemon"
+    columns:
+      - name: pokemon_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_pokemon')
+                field: pokemon_id
+      - name: usage_rate
+        data_tests:
+          - not_null
+          - value_between:
+              arguments:
+                min_value: 0
+                max_value: 1
+      - name: usage_rank
+        data_tests: [not_null]
+
+  - name: fct_moves_monthly
+    description: Share of each Pokémon's teams running each move. Adds up to ~4 per Pokémon.
+    columns:
+      - name: move_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_move')
+                field: move_id
+      - name: usage_share
+        data_tests:
+          - value_between:
+              arguments:
+                min_value: 0
+                max_value: 1.0001
+
+  - name: fct_items_monthly
+    description: Share of each Pokémon's teams holding each item.
+    columns:
+      - name: item_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_item')
+                field: item_id
+      - name: usage_share
+        data_tests:
+          - value_between:
+              arguments:
+                min_value: 0
+                max_value: 1.0001
+
+  - name: fct_abilities_monthly
+    description: Share of each Pokémon's teams using each ability. Adds up to 1 per Pokémon.
+    columns:
+      - name: ability_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_ability')
+                field: ability_id
+      - name: usage_share
+        data_tests:
+          - value_between:
+              arguments:
+                min_value: 0
+                max_value: 1.0001
+
+  - name: fct_tera_types_monthly
+    description: Share of each Pokémon's teams using each Tera type.
+    columns:
+      - name: usage_share
+        data_tests:
+          - value_between:
+              arguments:
+                min_value: 0
+                max_value: 1.0001
+
+  - name: fct_natures_monthly
+    description: Share of each Pokémon's teams using each nature (spreads summed by nature).
+    columns:
+      - name: nature_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_nature')
+                field: nature_id
+      - name: usage_share
+        data_tests:
+          - value_between:
+              arguments:
+                min_value: 0
+                max_value: 1.0001
+
+  - name: fct_teammates_monthly
+    description: >
+      Share of each Pokémon's teams that include each teammate (directional).
+      Pairs below var('min_teammate_share') are dropped.
+    columns:
+      - name: teammate_pokemon_id
+        data_tests: [not_null]
+      - name: usage_share
+        data_tests:
+          # Warn, not error: Smogon's teammate weights can slightly exceed the
+          # Pokémon's total weight when it was used on only a handful of teams
+          # (82 of ~30M rows, all with raw_count <= 7). A broken denominator would
+          # show up as millions of rows, so the warning count is what to watch.
+          - value_between:
+              arguments:
+                min_value: 0
+                max_value: 1.0001
+              config:
+                severity: warn
+                warn_if: ">0"
+                error_if: ">1000"
+
+  - name: fct_checks_counters_monthly
+    description: How well each counter handles each Pokémon. Rank by smogon_score.
+    columns:
+      - name: counter_pokemon_id
+        data_tests: [not_null]
+      - name: ko_or_switch_rate
+        data_tests:
+          - value_between:
+              arguments:
+                min_value: 0
+                max_value: 1

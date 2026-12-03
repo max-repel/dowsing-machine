@@ -1,0 +1,24 @@
+version: 2
+
+seeds:
+  - name: smogon_name_aliases
+    description: >
+      Smogon names that don't match PokeAPI automatically. Matching first tries
+      the Showdown ID (lowercase alphanumerics) against PokeAPI, then the species'
+      default form; this seed covers the rest. Add a row when the
+      int_smogon__*_map tests report an unmatched name.
+    config:
+      column_types:
+        entity: varchar
+        smogon_showdown_id: varchar
+        pokeapi_name: varchar
+        reason: varchar
+    columns:
+      - name: entity
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['pokemon', 'item', 'move', 'ability']
+      - name: smogon_showdown_id
+        data_tests:
+          - not_null

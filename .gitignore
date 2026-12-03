@@ -1,0 +1,21 @@
+# Data: the warehouse is rebuilt from the source APIs, so it isn't versioned.
+*.duckdb
+*.duckdb.wal
+*.duckdb.tmp
+*.parquet
+
+# dbt build output and installed packages
+dowsing_mchn/target/
+dowsing_mchn/dbt_packages/
+dowsing_mchn/.user.yml
+logs/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Secrets and local tool settings
+.env
+.dlt/secrets.toml

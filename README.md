@@ -1,114 +1,184 @@
-<!-- ABOUT THE PROJECT -->
-## dowsing-machine
-<a id="readme-top"></a>
+# dowsing-machine
 
-<img alt="image" src="https://images-wixmp-ed30a86b8c4ca887773594c2.wixmp.com/f/413c5bb0-713b-498a-a17a-c98cce504500/df5rzgo-69631ed5-30fb-4285-b843-d5277e528ae3.png/v1/fill/w_1032,h_774/item_finder__dowsing_machine__by_hiimzoxo_df5rzgo-pre.png?token=eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1cm46YXBwOjdlMGQxODg5ODIyNjQzNzNhNWYwZDQxNWVhMGQyNmUwIiwiaXNzIjoidXJuOmFwcDo3ZTBkMTg4OTgyMjY0MzczYTVmMGQ0MTVlYTBkMjZlMCIsIm9iaiI6W1t7ImhlaWdodCI6Ijw9OTYwIiwicGF0aCI6Ii9mLzQxM2M1YmIwLTcxM2ItNDk4YS1hMTdhLWM5OGNjZTUwNDUwMC9kZjVyemdvLTY5NjMxZWQ1LTMwZmItNDI4NS1iODQzLWQ1Mjc3ZTUyOGFlMy5wbmciLCJ3aWR0aCI6Ijw9MTI4MCJ9XV0sImF1ZCI6WyJ1cm46c2VydmljZTppbWFnZS5vcGVyYXRpb25zIl19.fvGYZM4C9ZhXrA5o9ubZof2EcO_7Bn3it-gnpdcfM5M" />
+An ELT pipeline and warehouse for competitive Pokémon analytics. It loads
+[PokeAPI](https://pokeapi.co/) game data and [Smogon's monthly usage statistics](https://www.smogon.com/stats/)
+into DuckDB with **dlt**, then models them with **dbt** into a tested star schema that
+answers questions like:
 
-dowsing-machine is a normalized and consistent relational database with game data from most previous pokemon games (PokeApi) as well 10+ years of Smogon's battle data for every metagame. Relations between the two data sources are connected and normalized mainly based on the star schema paradigm. Data is stored in PostgreSQL.
+- How have Dragonite's moves and items changed in Gen 9 OU since 2022?
+- Which Pokémon are underused but perform well, and do they rise later?
+- What do top-rated players use that the average player doesn't?
 
-dowsing-machine is also a tool for my own personal curiosity. As the name suggests, it uncovers "invisible" insights within the data in order to answer any questions regarding previous games or the history of Smogon's battling scene. The database provides a good foundation of data to perform complex analysis with several ML algortihms like regression, clustering, PCA, etc.
+| | |
+|---|---|
+| **Sources** | PokeAPI (REST, 12 endpoints) · Smogon chaos JSON (monthly) |
+| **Coverage** | Gen 9, Nov 2022 – Nov 2026 (49 months), 22 formats (OU, Ubers, UU, RU, NU, PU, ZU, LC, VGC regulations), all rating cutoffs |
+| **Scale** | 103M raw teammate rows · 18.5M move rows · 1,351 Pokémon forms |
+| **Stack** | Python · dlt · DuckDB · dbt-core · Apache Arrow |
+| **Models / tests** | 48 dbt models · 124 data tests |
 
-Some example questions that I currently have:
+## Example: Dragonite in Gen 9 OU
 
-- In Pokemon Emerald, can I catch a pokemon that can learn Cut in Petalburg Woods?
-- Are there any purple pokemon I can catch in Route 3 of Pokemon Black/White?
-- What is the median speed of all rock type pokemon?
-- What may have caused Registeel's usage rate to go up by 5% in Gen 3 OU?
-- What is a highly underrated but viable pokemon within any Gen 9 format?
-- How much of an impact does a pokemon's ability to learn the move rapid spin affect it's usage percentage?
-- Which held item had the highest spike in popularity between the years 2020 and 2021?
-- For any of WolfeyVGC's "Top 10 [type] pokemon of all time video", how accurately am I able to predict his top 10?
-- And many more...
+One filter on a presentation table:
 
-
-These are the questions that I hope to be able to answer and visualize with this tool.
-
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
-
-# Data Flow and Structure
-
-```mermaid
-graph TD
-    subgraph "Data Sources"
-        A[PokeAPI - REST]
-        B[Smogon Monthly Stats - JSON]
-    end
-
-    subgraph "Processing (Python)"
-        C{Data Extraction and Cleaning}
-        D[Normalize: ID, Moves, Abilities, Items, etc.]
-        E[Map Smogon Data  to PokeAPI IDs]
-    end
-
-    subgraph "Storage (Parquet/OLAP)"
-        F[(Parquet Files: ability.parquet, moves.parquet, etc.)]
-        G[(Parquet Files: smogon_moves.parquet, etc.)]
-        H[DuckDB Views]
-    end
-
-    subgraph "Analytics"
-        I[Apache Superset Dashboards]
-        J[Data Science Models]
-    end
-
-    A --> C
-    B --> E
-    C --> D
-    D --> F
-    F --> E
-    E --> G
-    G --> H
-    H --> I
-    H --> J
-    F -.->|Optional| H
+```sql
+select month, move_name, usage_share
+from presentation.rpt_pokemon_moves_monthly
+where smogon_pokemon = 'dragonite' and format = 'gen9ou' and cutoff = 1695
+  and move_rank <= 3
+order by month, move_rank;
 ```
 
+Dragon Dance, Earthquake and Extreme Speed are Dragonite's top 3 moves in all 49 months, but how
+often they're used changes a lot:
 
+| Share of Dragonite teams | Sep 2023 | Jun 2025 | Nov 2026 |
+|---|---|---|---|
+| Extreme Speed | 94.6% | 52.0% | 69.4% |
+| Tera Blast | not in top 8 | 32.4% | not in top 8 |
+| Roost | 32.4% | 38.5% | 46.8% |
 
+Extreme Speed lost almost half its share in 2025 as players gave it up for Tera Blast coverage, then
+partly recovered. Item data shows the same kind of shifts: Heavy-Duty Boots fell from ~82% to ~55%,
+and Loaded Dice entered the top 3 in May 2024. Shifts like these are the signal the planned
+sleeper-detection work builds on.
 
-<!-- ROADMAP -->
+## Architecture
+
+```mermaid
+graph LR
+    subgraph EL["Extract & Load (dlt)"]
+        A[PokeAPI REST] -->|load_pokeapi.py<br/>full refresh| R1[(pokeapi_raw)]
+        B[Smogon chaos JSON] -->|load_smogon.py<br/>incremental by file| R2[(smogon_raw)]
+    end
+
+    subgraph T["Transform (dbt)"]
+        R1 --> S[staging<br/>views]
+        R2 --> S
+        S --> I[intermediate<br/>name matching]
+        I --> M[marts<br/>star schema]
+        M --> P[presentation<br/>wide rpt_* tables]
+    end
+
+    P --> APP[App / dashboard<br/>planned]
+    M --> DS[Analysis &<br/>forecasting]
+```
+
+Everything lives in one DuckDB file. The raw schemas are left exactly as the sources deliver
+them, and all cleanup happens in dbt, so any transformation can be changed and rebuilt without
+reloading data.
+
+## Data model
+
+| Layer | Materialized | What it does |
+|---|---|---|
+| `staging` | views | One model per raw table: rename, cast, light cleanup. Builds the cross-source join key with `to_showdown_id()` (lowercase alphanumerics). |
+| `intermediate` | tables | Resolves Smogon names to PokeAPI IDs for Pokémon, moves, items and abilities. Computes each Pokémon's total weight, the denominator for every share. |
+| `marts` | tables | Star schema. Dimensions: `dim_pokemon`, `dim_move`, `dim_item`, `dim_ability`, `dim_nature`, `dim_format`. Facts per month × format × rating cutoff: usage (with rank and month-over-month change), moves, items, abilities, Tera types, natures, teammates, checks & counters, battles per format. |
+| `presentation` | tables | Wide `rpt_pokemon_*_monthly` tables for the app: names joined in, ranks precomputed, so every app query is a simple filter. They never define metrics, only reshape the marts. |
+
+## Design decisions
+
+**Full refresh for PokeAPI, incremental for Smogon.** PokeAPI is small, and old records do get
+corrected, so reloading it all (~8 min) is simpler and always correct. Incremental-by-ID wouldn't
+work anyway: IDs have gaps (alternate forms start at 10001). Smogon publishes immutable files once
+a month, so dlt's state remembers which month/format/cutoff files are loaded and only new ones are
+downloaded.
+
+**Arrow tables instead of Python dicts.** A single Smogon file produces ~460k rows. Building one
+dict per row was over 30× slower than building columnar Arrow tables per file and handing those to
+dlt.
+
+**Entity resolution in three steps.** Smogon uses display names ("Landorus", "Urshifu"), PokeAPI
+uses form slugs (`landorus-incarnate`, `urshifu-single-strike`). Each name goes through: a seed of
+manual aliases → exact Showdown-ID match → the species' default form. A `not_null` test on the
+resolved ID fails the build when Smogon introduces a name nothing matches, so the fix (one row in
+`seeds/smogon_name_aliases.csv`) is found immediately, not discovered as missing data later.
+
+**Fact grain is Smogon's Pokémon, not PokeAPI's.** All 17 Arceus types map to one PokeAPI Pokémon,
+but Smogon tracks them separately. Keying facts on the Smogon name keeps that detail; summing
+`usage_rate` gives per-PokeAPI-Pokémon totals when needed.
+
+**Natural string keys.** Showdown IDs like `fluttermane` are kept as join keys instead of integer
+surrogates. DuckDB stores strings of 12 bytes or less inline and dictionary-compresses repeated
+values, so the join cost is small, and the natural key keeps the Arceus distinction an integer
+PokeAPI ID would lose.
+
+**Shares, not raw weights.** Smogon reports rating-weighted counts. Every `usage_share` is the
+weight divided by the Pokémon's total weight. Note the totals differ by category: moves sum to ~4
+per Pokémon (four per set), items/abilities/natures to 1, teammates to ~5.
+
+**Teammate pairs filtered at 1%.** The raw teammate data has 103M rows. Keeping pairs where at least
+1% of a Pokémon's teams include the teammate (`var('min_teammate_share')`) leaves 30M rows, and the
+full data stays available in staging.
+
+## Testing
+
+124 dbt tests, run on every `dbt build`:
+
+- `unique` / `not_null` on dimension keys, and composite-key uniqueness on usage, format and all
+  presentation tables
+- `relationships` tests from facts to their dimensions (moves, items, abilities, natures, usage, formats)
+- A custom `value_between` generic test keeping shares in [0, 1]
+- A row-count test proving presentation tables neither drop nor duplicate fact rows
+- Tests that are expected to fail occasionally are set to warn, with a threshold. Example: 82 of
+  30M teammate rows exceed a share of 1, all for Pokémon used on ≤7 teams (a Smogon weighting
+  quirk), so the test warns above 0 and only errors above 1,000.
+
+## Known data quirks
+
+- Smogon's checks-and-counters format changed from a list `[n, p, d]` to a dict `{n, p, d}` in
+  March 2026. The loader handles both. Smogon ranks counters by `p − 4d`, stored as `smogon_score`.
+- PokeAPI has duplicates to work around: Scale Shot has two English effect entries, and Roseli
+  Berry exists as item 723 and 2279.
+- Big month-over-month jumps (e.g. Roaring Moon from 2.4% to 25%) usually mean a tier or ban
+  change, not a trend. Forecasting has to account for this.
+
+## Running it
+
+Requires Python 3.9+.
+
+```bash
+pip install -r requirements.txt
+
+python load_pokeapi.py                          # or a subset: python load_pokeapi.py stat type
+python load_smogon.py                           # or a range:  --start 2025-10 --end 2025-10
+
+cd dowsing_mchn && dbt build                    # dbt uses the project's own profiles.yml
+```
+
+DuckDB allows one writer at a time, so close other connections before loading or running dbt.
+To browse the data, open the database read-only, for example with DuckDB's UI from an
+interactive Python session (the UI stops when the session ends):
+
+```python
+import duckdb
+con = duckdb.connect("dowsing_machine.duckdb", read_only=True)
+con.sql("CALL start_ui()")
+```
+
+## Project history
+
+This is the second version of the project.
+
+1. **v1, PostgreSQL:** hand-written Python loaders into a normalized Postgres schema
+   (`schema.sql`). I was effectively optimizing an OLTP database for analytical queries.
+2. **v1.5, Parquet + DuckDB:** moved storage to Parquet files with DuckDB views for columnar
+   performance, and built early dashboards in Apache Superset.
+3. **v2, dlt + dbt (current):** replaced the custom loaders with dlt (state, schema handling and
+   incremental loading for free) and moved every transformation into dbt, where it's
+   version-controlled, documented and tested. The v1 loaders are in this repo's git history.
+
+The rebuild also narrowed the scope to Gen 9 to get the pipeline right first. Earlier generations
+are on the roadmap.
+
 ## Roadmap
 
-- [X] Clean and normalize all data from PokeAPI and Smogon and load into ~~Postgres~~ DuckDB for better OLAP performance. I was optimizing a primarily OLTP database this entire time...
-  - [X] Figure out how to associate pokemon with generation introduced, as this data is currently not in PokeAPI.
-  - [X] Efficiently deal with all of the small data inconsistencies in Smogon's data that piled up over the past decade like inconsistent naming and name changes especially within metagame formats.
-  - [X] Include sprites as base64 in the database for dashboarding later.
-- [X] Dynamic dashboarding for each pokemon and its entire history of competitive usage based on Smogon data.
-  - [ ] Also make dynamic dashboards for timeseries data, currently I am only showing aggregate data. Need to figure out how to efficiently keep monthly data without overflowing PowerBI <-- Currently here
-  - [X] Use a faster querying warehouse for perform analytics on many rows instead of Postgres.
-- [ ] Uncover insights with ML algs (Inference/Predictions)
-- [ ] Support for lightweight LLM trained on the entire dataset to generate SQL queries. (?)
-- [ ] Orchestrate new Smogon data each month using Airflow.
-
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
-
-
-Visuals coming soonTM.
-
-Some early experimental dashboards (WIP)
-
-This is the history of Dragonite's stats in the gen9-ou 0 ELO cutoff. (No elo restrictions)
-<img width="1166" height="655" alt="image" src="https://github.com/user-attachments/assets/489bebc9-316b-4d4d-ad5b-7e6c90600966" />
-
-
-This is the history of Dragonite's stats in the gen9-ou 1825 ELO cutoff. (1825 ELO and higher)
-<img width="1165" height="654" alt="image" src="https://github.com/user-attachments/assets/fd2ec524-fbb3-4507-a399-12f5666c7cfa" />
-
-The history of a Golduck stats in the gen6ou 0 ELO cutoff. (No elo restriction)
-<img width="1163" height="653" alt="image" src="https://github.com/user-attachments/assets/d8e6d63b-8984-4d4c-af30-3cc5876fe966" />
-
-
-
-Now that I'm able to use my database to create aggregate data for any pokemon and metagame, I want to use my database to dynamically show timeseries data
-such as how the usage of certain pokemon changed over time given certain metagames. Or how the tera types of certain pokemon changed with meta changes. Currently working on this.
-
-I figured out that Apache Superset is a much better tool for what I want to achieve as it allows quick visualizations and analysis for both aggregate data as well as time-series data.
-
-<img width="1887" height="938" alt="image" src="https://github.com/user-attachments/assets/60664021-d8b2-4e57-a23e-b31619fedc14" />
-<img width="1882" height="889" alt="image" src="https://github.com/user-attachments/assets/e424128b-b398-4b17-99f9-0b7a8cd29553" />
-<img width="1887" height="896" alt="image" src="https://github.com/user-attachments/assets/21ce6e05-fd77-42a4-98f4-4a05d4966d14" />
-<img width="1877" height="883" alt="image" src="https://github.com/user-attachments/assets/70d94adc-c504-448a-b4da-d26b99e6b6f3" />
-
-Now, I will work on orchestration with Airflow for new monthly smogon data.
-
-
+- [x] Load PokeAPI and Smogon with dlt; model with dbt (staging → intermediate → marts → presentation)
+- [x] Version control, pinned dependencies
+- [ ] CI running `dbt build` on a small data sample on every push
+- [ ] Scheduled monthly loads (GitHub Actions)
+- [ ] Cloud warehouse (MotherDuck) and an app where you pick any Pokémon, format and cutoff
+- [ ] Sleeper detection, backtested: high viability + low usage, rising teammate co-occurrence, set shifts → did usage rise later?
+- [ ] Usage forecasting that beats naive baselines and handles tier/ban changes
+- [ ] Backfill Gen 8 (from Nov 2019) for more training data

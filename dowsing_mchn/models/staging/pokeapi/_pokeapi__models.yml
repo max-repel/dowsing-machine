@@ -1,0 +1,138 @@
+version: 2
+
+models:
+  - name: stg_pokeapi__pokemon
+    description: One row per Pokémon form. showdown_id is the join key to Smogon.
+    columns:
+      - name: pokemon_id
+        data_tests: [unique, not_null]
+      - name: pokemon_name
+        data_tests: [unique, not_null]
+      - name: showdown_id
+        data_tests: [unique, not_null]
+      - name: species_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_pokeapi__species')
+                field: species_id
+
+  - name: stg_pokeapi__pokemon_stats
+    description: Base stats, one row per Pokémon per stat.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "pokemon_id || '-' || stat_name"
+    columns:
+      - name: pokemon_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_pokeapi__pokemon')
+                field: pokemon_id
+      - name: stat_name
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['hp', 'attack', 'defense', 'special-attack', 'special-defense', 'speed']
+
+  - name: stg_pokeapi__pokemon_types
+    description: Current typing, one row per Pokémon per type slot.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "pokemon_id || '-' || slot"
+    columns:
+      - name: pokemon_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_pokeapi__pokemon')
+                field: pokemon_id
+      - name: type_name
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_pokeapi__types')
+                field: type_name
+
+  - name: stg_pokeapi__pokemon_abilities
+    description: Abilities each Pokémon can have.
+    columns:
+      - name: pokemon_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_pokeapi__pokemon')
+                field: pokemon_id
+      - name: ability_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_pokeapi__abilities')
+                field: ability_id
+
+  - name: stg_pokeapi__pokemon_moves
+    description: Learnsets per game (version group). ~670k rows.
+
+  - name: stg_pokeapi__species
+    description: One row per species, with its default form.
+    columns:
+      - name: species_id
+        data_tests: [unique, not_null]
+      - name: default_pokemon_name
+        data_tests: [not_null]
+
+  - name: stg_pokeapi__moves
+    columns:
+      - name: move_id
+        data_tests: [unique, not_null]
+      - name: showdown_id
+        data_tests: [unique]
+
+  - name: stg_pokeapi__abilities
+    columns:
+      - name: ability_id
+        data_tests: [unique, not_null]
+
+  - name: stg_pokeapi__items
+    columns:
+      - name: item_id
+        data_tests: [unique, not_null]
+
+  - name: stg_pokeapi__types
+    columns:
+      - name: type_id
+        data_tests: [unique, not_null]
+      - name: type_name
+        data_tests: [unique, not_null]
+
+  - name: stg_pokeapi__type_efficacy
+    description: Non-neutral entries of the current type chart. Missing pairs are 1x.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "attacking_type || '-' || defending_type"
+    columns:
+      - name: damage_multiplier
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0.0, 0.5, 2.0]
+                quote: false
+
+  - name: stg_pokeapi__natures
+    columns:
+      - name: nature_id
+        data_tests: [unique, not_null]
+
+  - name: stg_pokeapi__generations
+    columns:
+      - name: generation_id
+        data_tests: [unique, not_null]
+
+  - name: stg_pokeapi__version_groups
+    columns:
+      - name: version_group_id
+        data_tests: [unique, not_null]

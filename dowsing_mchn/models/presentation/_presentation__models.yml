@@ -1,0 +1,127 @@
+version: 2
+
+# Presentation layer: wide, read-only tables for the app and ad hoc questions.
+# Each rpt_* model reshapes one fact table (names from the dims joined in, ranks
+# precomputed) and never redefines a metric. Change metrics in the marts.
+# tests/assert_rpt_rowcounts_match_facts.sql checks no fact rows are lost in the joins.
+
+models:
+  - name: rpt_pokemon_moves_monthly
+    description: >
+      Moves per Pokémon, month, format and cutoff, with move and Pokémon names, the
+      Pokémon's own usage, and move_rank (1 = most used move on that Pokémon).
+      Filter by smogon_pokemon, not pokemon_name: Arceus forms share pokemon_name 'arceus'.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "month || '-' || format || '-' || cutoff || '-' || smogon_pokemon || '-' || move_id"
+    columns:
+      - name: pokemon_name
+        data_tests: [not_null]
+      - name: move_name
+        data_tests: [not_null]
+      - name: pokemon_usage_rate
+        description: Share of all teams in the format using this Pokémon (from fct_usage_monthly).
+        data_tests: [not_null]
+      - name: usage_share
+        description: Share of this Pokémon's teams running the move. Adds up to ~4 per Pokémon.
+      - name: move_rank
+        description: 1 = most used. Ties broken by move name, so ranks are unique per Pokémon.
+        data_tests: [not_null]
+
+  - name: rpt_pokemon_items_monthly
+    description: >
+      Held items per Pokémon, month, format and cutoff, with item and Pokémon names, the
+      Pokémon's own usage, and item_rank (1 = most held item on that Pokémon).
+      Filter by smogon_pokemon, not pokemon_name: Arceus forms share pokemon_name 'arceus'.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "month || '-' || format || '-' || cutoff || '-' || smogon_pokemon || '-' || item_id"
+    columns:
+      - name: pokemon_name
+        data_tests: [not_null]
+      - name: item_name
+        data_tests: [not_null]
+      - name: pokemon_usage_rate
+        description: Share of all teams in the format using this Pokémon (from fct_usage_monthly).
+        data_tests: [not_null]
+      - name: usage_share
+        description: Share of this Pokémon's teams holding the item. Adds up to ~1 per Pokémon.
+      - name: item_rank
+        description: 1 = most held. Ties broken by item name, so ranks are unique per Pokémon.
+        data_tests: [not_null]
+
+  - name: rpt_pokemon_abilities_monthly
+    description: >
+      Abilities per Pokémon, month, format and cutoff, with ability and Pokémon names,
+      the Pokémon's own usage, and ability_rank (1 = most used ability on that Pokémon).
+      Filter by smogon_pokemon, not pokemon_name: Arceus forms share pokemon_name 'arceus'.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "month || '-' || format || '-' || cutoff || '-' || smogon_pokemon || '-' || ability_id"
+    columns:
+      - name: pokemon_name
+        data_tests: [not_null]
+      - name: ability_name
+        data_tests: [not_null]
+      - name: pokemon_usage_rate
+        description: Share of all teams in the format using this Pokémon (from fct_usage_monthly).
+        data_tests: [not_null]
+      - name: usage_share
+        description: Share of this Pokémon's teams using the ability. Adds up to 1 per Pokémon.
+      - name: ability_rank
+        description: 1 = most used. Ties broken by ability name, so ranks are unique per Pokémon.
+        data_tests: [not_null]
+
+  - name: rpt_pokemon_tera_types_monthly
+    description: >
+      Tera types per Pokémon, month, format and cutoff, with the Pokémon's name and own
+      usage, and tera_rank (1 = most used Tera type on that Pokémon).
+      Filter by smogon_pokemon, not pokemon_name: Arceus forms share pokemon_name 'arceus'.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "month || '-' || format || '-' || cutoff || '-' || smogon_pokemon || '-' || tera_type"
+    columns:
+      - name: pokemon_name
+        data_tests: [not_null]
+      - name: tera_type
+        description: One of the 18 types, or 'stellar'.
+        data_tests: [not_null]
+      - name: pokemon_usage_rate
+        description: Share of all teams in the format using this Pokémon (from fct_usage_monthly).
+        data_tests: [not_null]
+      - name: usage_share
+        description: Share of this Pokémon's teams using the Tera type. Adds up to ~1 per Pokémon.
+      - name: tera_rank
+        description: 1 = most used. Ties broken by type name, so ranks are unique per Pokémon.
+        data_tests: [not_null]
+
+  - name: rpt_pokemon_natures_monthly
+    description: >
+      Natures per Pokémon, month, format and cutoff (EV spreads summed by nature), with the
+      stats each nature raises and lowers, the Pokémon's own usage, and nature_rank.
+      Filter by smogon_pokemon, not pokemon_name: Arceus forms share pokemon_name 'arceus'.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "month || '-' || format || '-' || cutoff || '-' || smogon_pokemon || '-' || nature_id"
+    columns:
+      - name: pokemon_name
+        data_tests: [not_null]
+      - name: nature_name
+        data_tests: [not_null]
+      - name: pokemon_usage_rate
+        description: Share of all teams in the format using this Pokémon (from fct_usage_monthly).
+        data_tests: [not_null]
+      - name: increased_stat
+        description: Stat the nature raises by 10%. Null for neutral natures.
+      - name: decreased_stat
+        description: Stat the nature lowers by 10%. Null for neutral natures.
+      - name: usage_share
+        description: Share of this Pokémon's teams using the nature. Adds up to 1 per Pokémon.
+      - name: nature_rank
+        description: 1 = most used. Ties broken by nature name, so ranks are unique per Pokémon.
+        data_tests: [not_null]

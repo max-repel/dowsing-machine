@@ -1,0 +1,42 @@
+version: 2
+
+# The large tables (spreads, teammates, moves, items, checks) aren't tested
+# row by row here; their names are validated through the int_smogon__*_map models.
+
+models:
+  - name: stg_smogon__formats
+    description: One row per month, format and rating cutoff.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "month || '-' || format || '-' || cutoff"
+    columns:
+      - name: generation_id
+        data_tests: [not_null]
+      - name: num_battles
+        data_tests: [not_null]
+
+  - name: stg_smogon__usage
+    description: One row per Pokémon per month, format and cutoff.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "month || '-' || format || '-' || cutoff || '-' || pokemon_showdown_id"
+    columns:
+      - name: pokemon_showdown_id
+        data_tests: [not_null]
+      - name: raw_count
+        data_tests: [not_null]
+
+  - name: stg_smogon__abilities
+  - name: stg_smogon__items
+  - name: stg_smogon__moves
+  - name: stg_smogon__tera_types
+  - name: stg_smogon__spreads
+    description: Nature and EVs parsed from the spread string. ~117M rows.
+  - name: stg_smogon__teammates
+    description: Teammate weights in both directions. ~103M rows.
+  - name: stg_smogon__checks_counters
+    description: >
+      How well counter_ handles pokemon_. smogon_score = ko_or_switch_rate - 4 * std_dev,
+      the ranking Smogon uses for its own counters lists.
