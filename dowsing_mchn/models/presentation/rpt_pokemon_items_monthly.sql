@@ -32,3 +32,7 @@ left join {{ ref('fct_usage_monthly') }} u
     and u.format = f.format
     and u.cutoff = f.cutoff
     and u.smogon_pokemon = f.smogon_pokemon
+-- Stored sorted by the app's filter columns: DuckDB keeps min/max per block of rows
+-- (zone maps), so a query for one Pokémon reads only the few blocks that hold it
+-- instead of the whole table. Grouping similar rows also compresses better.
+order by f.format, f.cutoff, f.smogon_pokemon, f.month, item_rank

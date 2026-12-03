@@ -157,6 +157,12 @@ only charts things that were in the top N (8 at most) at some point, so nothing 
 A simpler "top 20 per month" cut would have made lines drop to 0 whenever a partner slipped to
 rank 21, even though the 21st partner typically still has a 6% share.
 
+**Presentation tables are stored sorted by what the app filters on** (format, cutoff, Pokémon,
+month). DuckDB keeps the min and max of each column per block of rows (zone maps), so a query for
+one Pokémon skips every block that can't contain it: about 5× faster than the same table in random
+order (8 ms vs 40 ms on the 19M-row moves table). Similar rows next to each other also compress
+better: the seven tables went from 877 MB to 718 MB as Parquet, which matters for hosting.
+
 **Counters are ranked by Smogon's score, not their rate.** A counter's KO-or-switch rate from 20
 matchups is noise. Smogon ranks by `rate − 4 × std dev`, and the app picks which counters to chart
 by that score averaged over the selected months, so one lucky month doesn't put Golduck above Great
