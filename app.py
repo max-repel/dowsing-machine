@@ -364,7 +364,7 @@ def pick_format_and_cutoff(col_format, col_cutoff) -> tuple[str, int]:
     return fmt, cutoff
 
 
-X_MONTH = alt.X("month:T", title=None, axis=alt.Axis(format="%b %Y", grid=False, labelOverlap=True))
+X_MONTH = alt.X("month:T", title=None, axis=alt.Axis(format="%b %Y", grid=False, labelOverlap=True, labelFlush=True))
 
 
 def lines_with_crosshair(df: pd.DataFrame, series: str, order: list, colors: list, value: str,
@@ -410,7 +410,8 @@ def sprite_bars(df: pd.DataFrame, label: str, value: str, sort: list, color, tex
     """Horizontal bars, one row per thing, with an optional sprite/icon between the name
     and the bar, and the value written at the end of each bar."""
     y = alt.Y(f"{label}:N", sort=sort, title=None,
-              axis=alt.Axis(ticks=False, domain=False, labelPadding=38 if image else 6, labelFontSize=13, labelLimit=180))
+              axis=alt.Axis(ticks=False, domain=False, labelPadding=38 if image else 6, labelFontSize=13, labelLimit=180,
+                                minExtent=230 if image else 0))
     x = alt.X(f"{value}:Q", title=None, axis=None, scale=alt.Scale(domain=domain) if domain else alt.Undefined)
     base = alt.Chart(df).encode(y=y)
     bars = base.mark_bar(cornerRadiusEnd=4, height=max(height_per_row - 10, 8)).encode(x=x, color=color, tooltip=tooltip or alt.Undefined)
@@ -452,12 +453,12 @@ def small_multiples(hist: pd.DataFrame, order: list, category: str) -> alt.Facet
     # One row per panel carries its sprite/icon (drawn once, not once per month).
     panels["icon"] = panels["own"] & ~panels.duplicated(["panel", "own"])
     columns = min(len(order), 4)
-    width = int(1040 / columns) - 34
+    width = int(1040 / columns) - 46
     color = alt.Color("label:N", title=None, scale=alt.Scale(domain=order, range=PALETTE[: len(order)]), legend=None)
 
     hover = alt.selection_point(fields=["month"], nearest=True, on="pointerover", empty=False)
     base = alt.Chart().encode(
-        x=X_MONTH, y=alt.Y("usage_share:Q", title=None, axis=alt.Axis(format="%", tickCount=4))
+        x=X_MONTH, y=alt.Y("usage_share:Q", title=None, axis=alt.Axis(format="%", tickCount=4, minExtent=38))
     )
     context = base.transform_filter("!datum.own").mark_line(strokeWidth=1, color=FAINT).encode(detail="label:N")
     own_area = base.transform_filter("datum.own").mark_area(opacity=0.10).encode(color=color)
@@ -493,7 +494,7 @@ def small_multiples(hist: pd.DataFrame, order: list, category: str) -> alt.Facet
                 header=alt.Header(labelFontSize=14, labelFontWeight="bold", labelAnchor="start", labelPadding=4, labelColor=INK),
             ),
             columns=columns,
-            spacing={"row": 34, "column": 18},
+            spacing={"row": 34, "column": 34},
         )
     )
 
@@ -828,9 +829,9 @@ def overview_page() -> None:
             movers = pd.concat([ups, downs.iloc[::-1]])
             movers["direction"] = ["Rising" if c > 0 else "Falling" for c in movers["change"]]
             movers["text"] = [f"{pp(c)}  ({p:.0%} → {u:.0%})" for c, p, u in zip(movers["change"], movers["usage_rate_prev"], movers["usage_rate"])]
-            span = float(movers["change"].abs().max()) * 1.9
+            span = float(movers["change"].abs().max())
             y = alt.Y("display_name:N", sort=movers["display_name"].tolist(), title=None,
-                      axis=alt.Axis(ticks=False, domain=False, labelFontSize=13, labelPadding=38, labelLimit=200))
+                      axis=alt.Axis(ticks=False, domain=False, labelFontSize=13, labelPadding=38, labelLimit=180, minExtent=230))
             base = alt.Chart(movers).encode(y=y)
             x = alt.X("change:Q", title=None, scale=alt.Scale(domain=[-span, span]), axis=None)
             color = alt.Color("direction:N", scale=alt.Scale(domain=["Rising", "Falling"], range=[RISE, FALL]),
@@ -842,15 +843,17 @@ def overview_page() -> None:
                          alt.Tooltip("usage_rate:Q", title=f"{month:%b %Y}", format=".1%")],
             )
             zero = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(color="#8a93a3").encode(x=alt.X("x:Q", scale=alt.Scale(domain=[-span, span]), axis=None))
-            # Labels sit past the end of each bar: right of risers, left of fallers.
-            text = (
-                base.transform_filter("datum.change > 0").mark_text(fontSize=12, color=MUTED, align="left", dx=6)
-                .encode(x=x, text="text:N")
-                + base.transform_filter("datum.change < 0").mark_text(fontSize=12, color=MUTED, align="right", dx=-6)
-                .encode(x=x, text="text:N")
-            )
             icons = base.mark_image(width=30, height=30).encode(url="sprite_url:N", x=alt.value(-18))
-            st.altair_chart((zero + bars + text + icons).properties(height=30 * len(movers)), width="stretch")
+            height = 30 * len(movers)
+            # The numbers get their own column right of the bars, so they never run into
+            # the bars, the sprites or the edge, however long or short each bar is.
+            numbers = alt.Chart(movers).mark_text(fontSize=12, color=MUTED, align="left").encode(
+                y=alt.Y("display_name:N", sort=movers["display_name"].tolist(), axis=None), text="text:N", x=alt.value(0),
+            ).properties(width=150, height=height)
+            st.altair_chart(
+                alt.hconcat((zero + bars + icons).properties(width=150, height=height), numbers, spacing=12),
+                width="content",
+            )
 
     # --- The top 15 over the past year ---
     st.subheader("The top 15 over the past year")
