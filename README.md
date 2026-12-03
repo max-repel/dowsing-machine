@@ -11,17 +11,19 @@ answers questions like:
 - Which Pokémon are underused but perform well, and do they rise later?
 - What do top-rated players use that the average player doesn't?
 
+**[Try the live app](https://dowsing-machine.streamlit.app/)**: pick any Gen 9 format, rating cutoff and Pokémon. Every screenshot below links to its view in the app.
+
 | | |
 |---|---|
 | **Sources** | PokeAPI (REST, 12 endpoints) · Smogon chaos JSON (monthly) |
 | **Coverage** | Gen 9, Nov 2022 – Nov 2026 (49 months), 25 formats (OU, Ubers, UU, RU, NU, PU, ZU, LC, VGC regulations incl. Pokémon Champions), all rating cutoffs |
 | **Scale** | 107M raw teammate rows · 19.4M move rows · 1,351 Pokémon forms |
-| **Stack** | Python · dlt · DuckDB · dbt-core · Apache Arrow · Streamlit |
+| **Stack** | Python · dlt · DuckDB · dbt-core · Apache Arrow · Streamlit · MotherDuck |
 | **Models / tests** | 51 dbt models · 141 data tests |
 
-![The Streamlit app: Dragonite's moves in Gen 9 OU, one small chart per move](docs/app.png)
+[![The Streamlit app: Dragonite's moves in Gen 9 OU, one small chart per move](docs/app.png)](https://dowsing-machine.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=dragonite&show=moves)
 
-*The app (`app.py`): pick a format, rating cutoff and Pokémon to see how its moves, items,
+*The app (`app.py`, [live here](https://dowsing-machine.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=dragonite&show=moves)): pick a format, rating cutoff and Pokémon to see how its moves, items,
 abilities, Tera types, natures, teammates or checks and counters changed month by month. Each
 Pokémon gets a header with its artwork, types and usage. Here, Dragonite's Extreme Speed dips in
 2025 while Tera Blast climbs.*
@@ -54,7 +56,7 @@ sleeper-detection work builds on.
 
 ## More from the app
 
-Each view below is one link: the app keeps its selection in the URL, for example
+Each view below is one link (click a screenshot to open it in the app): the app keeps its selection in the URL, for example
 `?format=gen9ou&cutoff=1695&pokemon=zapdos&show=natures&top=4`. All are Gen 9 OU at the 1695
 cutoff, except teammates, which shows Pokémon Champions VGC at 1630.
 
@@ -62,31 +64,31 @@ cutoff, except teammates, which shows Pokémon Champions VGC at 1630.
 Landorus-T teams between May 2023 and April 2024, while Leftovers fell from 49% to almost nothing.
 Choice Scarf has been climbing in 2026 (up to 41% in September).
 
-![Landorus-Therian's items over time](docs/app_items.png)
+[![Landorus-Therian's items over time](docs/app_items.png)](https://dowsing-machine.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=landorustherian&show=items)
 
 **Abilities: Cinderace stopped being an automatic Libero pick.** Libero was on 99% of
 Cinderace in December 2022. By July 2023 Blaze was on 63%, and since then the two have swung
 between roughly 25% and 75% each.
 
-![Cinderace's abilities over time](docs/app_abilities.png)
+[![Cinderace's abilities over time](docs/app_abilities.png)](https://dowsing-machine.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=cinderace&show=abilities)
 
 **Tera types: Garchomp leaned into Tera Ghost.** Tera Ghost went from 29% to 64% of Garchomp teams
 between August 2024 and August 2026, and Tera Poison went from nothing to 26% in 2026.
 Smogon's stats only include Tera types from August 2024, so the chart starts there.
 
-![Garchomp's Tera types over time](docs/app_tera.png)
+[![Garchomp's Tera types over time](docs/app_tera.png)](https://dowsing-machine.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=garchomp&show=tera)
 
 **Natures: Zapdos went from offensive to defensive.** Timid (fast, offensive) was on 82% of Zapdos
 in August 2023; by September 2024 Bold (physically defensive) was on 80%, and Bold has stayed ahead
 ever since.
 
-![Zapdos's natures over time](docs/app_natures.png)
+[![Zapdos's natures over time](docs/app_natures.png)](https://dowsing-machine.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=zapdos&show=natures&top=4)
 
 **Teammates: Kingambit became Basculegion's partner of choice in Champions VGC.** In June 2026,
 the first month of Regulation M-B, Kingambit was Basculegion's third most common partner, on 29%
 of its teams. By September it was first, on 65%, ahead of Whimsicott and Garchomp.
 
-![Basculegion's teammates in Champions VGC 2026 Reg M-B](docs/app_teammates.png)
+[![Basculegion's teammates in Champions VGC 2026 Reg M-B](docs/app_teammates.png)](https://dowsing-machine.streamlit.app/?format=gen9championsvgc2026regmb&cutoff=1630&pokemon=basculegion&show=teammates)
 
 **Checks and counters: Great Tusk became one of Dragonite's most reliable answers.** Great Tusk
 KO'd Dragonite or forced it out in 37% of their matchups in January 2023, and in roughly 50–60%
@@ -94,7 +96,7 @@ from mid-2023 on. In November 2026 it was Dragonite's top counter by Smogon's sc
 plots the KO-or-switch rate; the four shown are the counters with the best average score over the
 range.
 
-![Dragonite's checks and counters over time](docs/app_counters.png)
+[![Dragonite's checks and counters over time](docs/app_counters.png)](https://dowsing-machine.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=dragonite&show=checks&top=4)
 
 ## Architecture
 
@@ -120,6 +122,14 @@ graph LR
 Everything lives in one DuckDB file. The raw schemas are left exactly as the sources deliver
 them, and all cleanup happens in dbt, so any transformation can be changed and rebuilt without
 reloading data.
+
+### Hosting
+
+The hosted app runs on Streamlit Community Cloud and reads from **MotherDuck** (DuckDB in the
+cloud), not the local 10 GB warehouse. It only needs the 8 `presentation` tables (~1 GB), so
+`publish_motherduck.py` copies just those, keeping their sort order so queries can still skip
+data. The app runs the same SQL either way: it connects to MotherDuck when `DOWSING_DB_PATH` is
+an `md:` address, with the token kept in Streamlit's secrets, and to the local file otherwise.
 
 ## Data model
 
@@ -253,6 +263,14 @@ its official artwork and types, and teammates, counters and items show their spr
 chart and in the table view. Images load from PokeAPI's sprite repository on GitHub, so the app
 stores no image files.
 
+To refresh the hosted app's data after a `dbt build`, copy the presentation tables to
+MotherDuck (needs a MotherDuck token in the environment):
+
+```bash
+export MOTHERDUCK_TOKEN=...                     # PowerShell: $env:MOTHERDUCK_TOKEN = "..."
+python publish_motherduck.py
+```
+
 DuckDB allows one writer at a time, so close other connections before loading or running dbt.
 To browse the data, open the database read-only, for example with DuckDB's UI from an
 interactive Python session (the UI stops when the session ends):
@@ -285,7 +303,7 @@ are on the roadmap.
 - [x] CI running `dbt build` on a small data sample on every push and pull request
 - [ ] Scheduled monthly loads (GitHub Actions)
 - [x] Local Streamlit app: pick any Pokémon, format, cutoff and date range
-- [ ] Cloud warehouse (MotherDuck) and hosting the app
+- [x] Hosted app: Streamlit Community Cloud, reading the presentation tables from MotherDuck
 - [ ] Sleeper detection, backtested: high viability + low usage, rising teammate co-occurrence, set shifts → did usage rise later?
 - [ ] Usage forecasting that beats naive baselines and handles tier/ban changes
 - [ ] Backfill Gen 8 (from Nov 2019) for more training data
