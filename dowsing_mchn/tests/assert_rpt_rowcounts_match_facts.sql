@@ -7,6 +7,7 @@
     ('fct_abilities_monthly',  'rpt_pokemon_abilities_monthly'),
     ('fct_tera_types_monthly', 'rpt_pokemon_tera_types_monthly'),
     ('fct_natures_monthly',    'rpt_pokemon_natures_monthly'),
+    ('fct_usage_monthly',      'rpt_format_usage_monthly'),
 ] %}
 
 {% for fct, rpt in pairs %}

@@ -1,0 +1,18 @@
+# Look of the app (local and on Streamlit Community Cloud, which reads this file too).
+# Light only: the chart palette in app.py is validated against a white surface.
+[theme]
+base = "light"
+primaryColor = "#2370cd"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3f6fa"
+textColor = "#1d2433"
+borderColor = "#e2e7ef"
+showWidgetBorder = true
+baseRadius = "0.6rem"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "'Space Grotesk':https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap"
+chartCategoricalColors = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
+
+[client]
+# Hide the developer menu items (Deploy, Rerun...) for visitors.
+toolbarMode = "viewer"

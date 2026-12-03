@@ -24,6 +24,9 @@ SOURCE = os.environ.get("DOWSING_DB_PATH", "dowsing_machine.duckdb")
 # The rpt tables are stored sorted so DuckDB's zone maps can skip row groups (see the dbt
 # models); keep the same order in the copy, or app queries get ~5x slower.
 SORT = "format, cutoff, smogon_pokemon, month"
+# Tables read another way: the format overview filters by month, not by Pokémon.
+# rpt_pokemon (one row per Pokémon, no month/format columns) is copied unsorted.
+SORTS = {"rpt_format_usage_monthly": "format, cutoff, month, usage_rank"}
 
 
 def main() -> None:
@@ -55,8 +58,7 @@ def main() -> None:
     con.execute("create schema if not exists presentation")
     for table in tables:
         start = time.perf_counter()
-        # rpt_pokemon is one row per Pokémon, with no month/format columns to sort by.
-        order = "" if table == "rpt_pokemon" else f" order by {SORT}"
+        order = f" order by {SORTS.get(table, SORT)}" if table in SORTS or table.startswith("rpt_pokemon_") else ""
         con.execute(
             f"create or replace table presentation.{table} as "
             f"select * from source.presentation.{table}{order}"

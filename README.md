@@ -19,14 +19,14 @@ answers questions like:
 | **Coverage** | Gen 9, Nov 2022 – Nov 2026 (49 months), 25 formats (OU, Ubers, UU, RU, NU, PU, ZU, LC, VGC regulations incl. Pokémon Champions), all rating cutoffs |
 | **Scale** | 107M raw teammate rows · 19.4M move rows · 1,351 Pokémon forms |
 | **Stack** | Python · dlt · DuckDB · dbt-core · Apache Arrow · Streamlit · MotherDuck |
-| **Models / tests** | 51 dbt models · 141 data tests |
+| **Models / tests** | 52 dbt models · 146 data tests |
 
 [![The Streamlit app: Dragonite's moves in Gen 9 OU, one small chart per move](docs/app.png)](https://dowsing-mchn.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=dragonite&show=moves)
 
 *The app (`app.py`, [live here](https://dowsing-mchn.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=dragonite&show=moves)): pick a format, rating cutoff and Pokémon to see how its moves, items,
 abilities, Tera types, natures, teammates or checks and counters changed month by month. Each
-Pokémon gets a header with its artwork, types and usage. Here, Dragonite's Extreme Speed dips in
-2025 while Tera Blast climbs.*
+Pokémon gets a header with its artwork, types, usage and base stats. A second page gives a whole
+format's month at a glance. Here, Dragonite's Extreme Speed dips in 2025 while Tera Blast climbs.*
 
 ## Example: Dragonite in Gen 9 OU
 
@@ -126,7 +126,7 @@ reloading data.
 ### Hosting
 
 The hosted app runs on Streamlit Community Cloud and reads from **MotherDuck** (DuckDB in the
-cloud), not the local 10 GB warehouse. It only needs the 8 `presentation` tables (~1 GB), so
+cloud), not the local 10 GB warehouse. It only needs the 9 `presentation` tables (~1 GB), so
 `publish_motherduck.py` copies just those, keeping their sort order so queries can still skip
 data. The app runs the same SQL either way: it connects to MotherDuck when `DOWSING_DB_PATH` is
 an `md:` address, with the token kept in Streamlit's secrets, and to the local file otherwise.
@@ -138,7 +138,7 @@ an `md:` address, with the token kept in Streamlit's secrets, and to the local f
 | `staging` | views | One model per raw table: rename, cast, light cleanup. Builds the cross-source join key with `to_showdown_id()` (lowercase alphanumerics). |
 | `intermediate` | tables | Resolves Smogon names to PokeAPI IDs for Pokémon, moves, items and abilities. Computes each Pokémon's total weight, the denominator for every share. |
 | `marts` | tables | Star schema. Dimensions: `dim_pokemon`, `dim_move`, `dim_item`, `dim_ability`, `dim_nature`, `dim_format`. Facts per month × format × rating cutoff: usage (with rank and month-over-month change), moves, items, abilities, Tera types, natures, teammates, checks & counters, battles per format. |
-| `presentation` | tables | Wide `rpt_pokemon_*_monthly` tables for the app (moves, items, abilities, Tera types, natures, teammates, checks & counters): names joined in, ranks precomputed, so every app query is a simple filter. `rpt_pokemon` holds each Pokémon's display name, types, base stats and sprite links for the header. They never define metrics, only reshape the marts. |
+| `presentation` | tables | Wide `rpt_pokemon_*_monthly` tables for the app (moves, items, abilities, Tera types, natures, teammates, checks & counters): names joined in, ranks precomputed, so every app query is a simple filter. `rpt_pokemon` holds each Pokémon's display name, types, base stats and sprite links for the header; `rpt_format_usage_monthly` every Pokémon's usage, rank and change per month, for the format overview. They never define metrics, only reshape the marts. |
 
 ## Design decisions
 
@@ -262,6 +262,13 @@ for a few months (Tera Blast on Dragonite in 2025) still shows up. Each Pokémon
 its official artwork and types, and teammates, counters and items show their sprites next to each
 chart and in the table view. Images load from PokeAPI's sprite repository on GitHub, so the app
 stores no image files.
+
+Each set can be seen over time (one small chart per move, item... or all on one chart), as a
+first-vs-last-month bar chart of what changed in the range, or as a table. The Pokémon's usage can
+be compared across rating cutoffs (do strong players use it more than everyone else?). The
+**Format overview** page shows one month of a format: battles, the top 20, the biggest risers and
+fallers since the month before, a heatmap of the top 15 over the past year, and a table of every
+Pokémon (click a row to open its page).
 
 To refresh the hosted app's data after a `dbt build`, copy the presentation tables to
 MotherDuck (needs a MotherDuck token in the environment):
