@@ -14,10 +14,10 @@ answers questions like:
 | | |
 |---|---|
 | **Sources** | PokeAPI (REST, 12 endpoints) · Smogon chaos JSON (monthly) |
-| **Coverage** | Gen 9, Nov 2022 – Nov 2026 (49 months), 22 formats (OU, Ubers, UU, RU, NU, PU, ZU, LC, VGC regulations), all rating cutoffs |
-| **Scale** | 103M raw teammate rows · 18.5M move rows · 1,351 Pokémon forms |
+| **Coverage** | Gen 9, Nov 2022 – Nov 2026 (49 months), 25 formats (OU, Ubers, UU, RU, NU, PU, ZU, LC, VGC regulations incl. Pokémon Champions), all rating cutoffs |
+| **Scale** | 107M raw teammate rows · 19.4M move rows · 1,351 Pokémon forms |
 | **Stack** | Python · dlt · DuckDB · dbt-core · Apache Arrow · Streamlit |
-| **Models / tests** | 48 dbt models · 124 data tests |
+| **Models / tests** | 48 dbt models · 125 data tests |
 
 ![The Streamlit app: Dragonite's moves in Gen 9 OU, one small chart per move](docs/app.png)
 
@@ -146,13 +146,13 @@ PokeAPI ID would lose.
 weight divided by the Pokémon's total weight. Note the totals differ by category: moves sum to ~4
 per Pokémon (four per set), items/abilities/natures to 1, teammates to ~5.
 
-**Teammate pairs filtered at 1%.** The raw teammate data has 103M rows. Keeping pairs where at least
-1% of a Pokémon's teams include the teammate (`var('min_teammate_share')`) leaves 30M rows, and the
+**Teammate pairs filtered at 1%.** The raw teammate data has 107M rows. Keeping pairs where at least
+1% of a Pokémon's teams include the teammate (`var('min_teammate_share')`) leaves 31M rows, and the
 full data stays available in staging.
 
 ## Testing
 
-124 dbt tests, run on every `dbt build`, and in CI on every push and pull request
+125 dbt tests, run on every `dbt build`, and in CI on every push and pull request
 ([workflow](.github/workflows/dbt-build.yml)). CI loads PokeAPI (cached weekly, to go easy on a
 free API) plus two months of gen9ou into a fresh DuckDB file, then runs the full `dbt build`.
 The two months are February and March 2026, on either side of Smogon's checks-and-counters
@@ -164,7 +164,7 @@ format change, so both parsing paths are tested every run.
 - A custom `value_between` generic test keeping shares in [0, 1]
 - A row-count test proving presentation tables neither drop nor duplicate fact rows
 - Tests that are expected to fail occasionally are set to warn, with a threshold. Example: 82 of
-  30M teammate rows exceed a share of 1, all for Pokémon used on ≤7 teams (a Smogon weighting
+  31M teammate rows exceed a share of 1, all for Pokémon used on ≤7 teams (a Smogon weighting
   quirk), so the test warns above 0 and only errors above 1,000.
 
 ## Known data quirks
@@ -176,6 +176,21 @@ format change, so both parsing paths are tested every run.
 - PokeAPI can publish a Pokémon before its ability: in December 2026 the three Mega Tatsugiri forms
   pointed to ability 315 before that ability existed in the API. CI caught it on a fresh load. The
   test now warns for a few dangling links and fails only above 20.
+- In April 2026 official VGC moved to a new game, Pokémon Champions, and Smogon started a new
+  format family for it (`gen9championsvgc2026regma`, ...). Adding it took one regex change in the
+  loader, and the tests showed what else needed fixing:
+  - Mega Evolution is back, and Smogon lists Megas as their own Pokémon. PokeAPI already had them
+    all (Legends Z-A Megas included), except that Smogon writes `Meowstic-F-Mega` where PokeAPI
+    has `meowstic-female-mega`. The `not_null` test on the name map failed, and two seed rows fixed it.
+  - In June 2026, the first month of Reg M-B, Showdown logged 11 newly legal Megas with
+    "No Ability" (its placeholder before their abilities were implemented) on 65–81% of their
+    teams. There's no real ability to map that to, so the ability map keeps it as an explicit
+    placeholder and the abilities fact leaves it out: those Megas' ability shares add up to less
+    than 1 that month. The not-null test exempts only that one name, so any other new unknown
+    ability still fails the build.
+  - Champions has no Terastallization (Smogon lists every team as Tera "nothing", which staging
+    drops), and spreads use Stat Points (max 32 per stat) instead of EVs (max 252), in the same
+    `Nature:hp/atk/def/spa/spd/spe` string.
 - Big month-over-month jumps (e.g. Roaring Moon from 2.4% to 25%) usually mean a tier or ban
   change, not a trend. Forecasting has to account for this.
 

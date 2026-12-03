@@ -3,6 +3,8 @@ pokemon,indeedeef,indeedee-female,Smogon uses -F for female forms
 pokemon,basculegionf,basculegion-female,Smogon uses -F for female forms
 pokemon,oinkolognef,oinkologne-female,Smogon uses -F for female forms
 pokemon,meowsticf,meowstic-female,Smogon uses -F for female forms
+pokemon,meowsticmmega,meowstic-male-mega,Smogon uses -M/-F for Meowstic forms (Champions megas)
+pokemon,meowsticfmega,meowstic-female-mega,Smogon uses -M/-F for Meowstic forms (Champions megas)
 pokemon,ogerponwellspring,ogerpon-wellspring-mask,PokeAPI adds -mask
 pokemon,ogerponhearthflame,ogerpon-hearthflame-mask,PokeAPI adds -mask
 pokemon,ogerponcornerstone,ogerpon-cornerstone-mask,PokeAPI adds -mask

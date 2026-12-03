@@ -32,8 +32,14 @@ models:
   - name: stg_smogon__items
   - name: stg_smogon__moves
   - name: stg_smogon__tera_types
+    description: >
+      Tera type weights. Drops Smogon's 'nothing' entry, which only appears in Pokémon
+      Champions formats (no Terastallization there, so every team is 100% 'nothing').
   - name: stg_smogon__spreads
-    description: Nature and EVs parsed from the spread string. ~117M rows.
+    description: >
+      Nature and EVs parsed from the spread string. ~117M rows. In Pokémon Champions
+      formats (gen9champions*) the ev_* columns hold Stat Points instead (max 32 per
+      stat, 66 in total) rather than EVs (max 252 per stat, 510 in total).
   - name: stg_smogon__teammates
     description: Teammate weights in both directions. ~103M rows.
   - name: stg_smogon__checks_counters
