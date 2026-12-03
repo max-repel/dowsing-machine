@@ -68,10 +68,20 @@ models:
                 field: pokemon_id
       - name: ability_id
         data_tests:
+          # Warn, not error, for a few dangling links: PokeAPI sometimes publishes a
+          # Pokémon before its ability. In Dec 2026 the three Tatsugiri Mega forms got
+          # ability 315 (special-order) while /ability/315 still returned 404.
+          # Nothing downstream needs those IDs (dim_pokemon uses ability names, and
+          # Smogon name matching only uses abilities that exist). Many dangling links
+          # would mean a broken load, so that still fails the build.
           - relationships:
               arguments:
                 to: ref('stg_pokeapi__abilities')
                 field: ability_id
+              config:
+                severity: warn
+                warn_if: ">0"
+                error_if: ">20"
 
   - name: stg_pokeapi__pokemon_moves
     description: Learnsets per game (version group). ~670k rows.

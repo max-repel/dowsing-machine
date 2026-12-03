@@ -18,9 +18,13 @@ Design choices:
 Usage:
     python load_smogon.py                                # every month since START_MONTH
     python load_smogon.py --start 2025-10 --end 2025-10  # one month, for quick tests
+    python load_smogon.py --start 2026-03 --end 2026-03 --formats gen9ou  # one format (CI sample)
+
+Writes to dowsing_machine.duckdb, or to $DOWSING_DB_PATH if set (CI uses its own file).
 """
 
 import argparse
+import os
 import re
 from datetime import date
 from typing import Optional
@@ -218,13 +222,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--start", default=START_MONTH, help="first month, YYYY-MM")
     parser.add_argument("--end", default=None, help="last month, YYYY-MM (default: latest)")
+    parser.add_argument(
+        "--formats", nargs="+", default=None,
+        help="format regexes matching the whole name, e.g. gen9ou (default: FORMATS)",
+    )
     args = parser.parse_args()
 
     pipeline = dlt.pipeline(
         pipeline_name="smogon",
-        destination=dlt.destinations.duckdb("dowsing_machine.duckdb"),
+        destination=dlt.destinations.duckdb(os.environ.get("DOWSING_DB_PATH", "dowsing_machine.duckdb")),
         dataset_name="smogon_raw",
         progress="log",
     )
-    load_info = pipeline.run(smogon_source(args.start, args.end))
+    load_info = pipeline.run(smogon_source(args.start, args.end, args.formats))
     print(load_info)
