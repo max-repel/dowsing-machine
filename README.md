@@ -22,7 +22,8 @@ answers questions like:
 ![The Streamlit app: Dragonite's moves in Gen 9 OU, one small chart per move](docs/app.png)
 
 *The app (`app.py`): pick a format, rating cutoff and Pokémon to see how its moves, items,
-abilities, Tera types, natures, teammates or checks and counters changed month by month. Here, Dragonite's Extreme Speed dips in
+abilities, Tera types, natures, teammates or checks and counters changed month by month. Each
+Pokémon gets a header with its artwork, types and usage. Here, Dragonite's Extreme Speed dips in
 2025 while Tera Blast climbs.*
 
 ## Example: Dragonite in Gen 9 OU
@@ -54,8 +55,8 @@ sleeper-detection work builds on.
 ## More from the app
 
 Each view below is one link: the app keeps its selection in the URL, for example
-`?format=gen9ou&cutoff=1695&pokemon=zapdos&show=natures&top=4`. All four are Gen 9 OU at the
-1695 cutoff.
+`?format=gen9ou&cutoff=1695&pokemon=zapdos&show=natures&top=4`. All are Gen 9 OU at the 1695
+cutoff, except teammates, which shows Pokémon Champions VGC at 1630.
 
 **Items: Landorus-Therian switched to Rocky Helmet.** Rocky Helmet rose from 18% to 87% of
 Landorus-T teams between May 2023 and April 2024, while Leftovers fell from 49% to almost nothing.
@@ -80,6 +81,20 @@ in August 2023; by September 2024 Bold (physically defensive) was on 80%, and Bo
 ever since.
 
 ![Zapdos's natures over time](docs/app_natures.png)
+
+**Teammates: Kingambit became Basculegion's partner of choice in Champions VGC.** In June 2026,
+the first month of Regulation M-B, Kingambit was Basculegion's third most common partner, on 29%
+of its teams. By September it was first, on 65%, ahead of Whimsicott and Garchomp.
+
+![Basculegion's teammates in Champions VGC 2026 Reg M-B](docs/app_teammates.png)
+
+**Checks and counters: Great Tusk became one of Dragonite's most reliable answers.** Great Tusk
+KO'd Dragonite or forced it out in 37% of their matchups in January 2023, and in roughly 50–60%
+from mid-2023 on. In November 2026 it was Dragonite's top counter by Smogon's score. Each line
+plots the KO-or-switch rate; the four shown are the counters with the best average score over the
+range.
+
+![Dragonite's checks and counters over time](docs/app_counters.png)
 
 ## Architecture
 
