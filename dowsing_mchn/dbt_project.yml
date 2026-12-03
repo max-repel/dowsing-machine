@@ -37,6 +37,9 @@ vars:
   # fct_teammates_monthly keeps pairs where at least this share of the Pokémon's
   # teams include the teammate. The full data is in stg_smogon__teammates.
   min_teammate_share: 0.01
+  # rpt_pokemon_{teammates,checks_counters}_monthly keep every month of each pair that
+  # ranked in the Pokémon's top N at least once. Must be >= the app's top-N slider (8).
+  rpt_top_partners: 10
 
 seeds:
   dowsing_mchn:

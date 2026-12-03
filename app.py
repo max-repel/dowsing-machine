@@ -18,14 +18,34 @@ import streamlit as st
 DB_PATH = os.environ.get("DOWSING_DB_PATH", "dowsing_machine.duckdb")
 
 # One entry per presentation table. Every rpt table has the same shape: a month x format
-# x cutoff x Pokémon grain, one row per thing used (move, item, ...), a usage_share and a
+# x cutoff x Pokémon grain, one row per thing (move, item, teammate, ...), a value and a
 # precomputed per-month rank. Only the column names differ.
+#   value     - the number charted: usage_share everywhere except checks and counters
+#   pick      - how to choose which things to chart (and their order). Shares: peak share
+#               in the range, so something big for only a few months still shows up.
+#               Counters: Smogon's score (rate - 4 std devs) averaged over every month in
+#               the range, absent months as 0, so a counter that was strong in one month
+#               (or met this Pokémon only a few times) doesn't beat the steady ones.
+#   measure   - what that number is, for axis titles and tooltips
+#   singular  - one thing, for tooltips
+#   fill_zero - a picked thing missing in a month where the Pokémon has data means "not
+#               used" (0) for shares; for counters it means fewer than 20 matchups, i.e.
+#               unknown, so those months are left out instead.
+# pick is SQL over in_range's pick_value column (= pick_column); it becomes pick_score.
+SHARE = {"value": "usage_share", "pick_column": "usage_share", "pick": "max(pick_value)", "measure": "Share of teams", "fill_zero": True}
 CATEGORIES = {
-    "Moves": {"table": "rpt_pokemon_moves_monthly", "name": "move_name", "rank": "move_rank"},
-    "Items": {"table": "rpt_pokemon_items_monthly", "name": "item_name", "rank": "item_rank"},
-    "Abilities": {"table": "rpt_pokemon_abilities_monthly", "name": "ability_name", "rank": "ability_rank"},
-    "Tera types": {"table": "rpt_pokemon_tera_types_monthly", "name": "tera_type", "rank": "tera_rank"},
-    "Natures": {"table": "rpt_pokemon_natures_monthly", "name": "nature_name", "rank": "nature_rank"},
+    "Moves": {"table": "rpt_pokemon_moves_monthly", "name": "move_name", "rank": "move_rank", "singular": "Move", **SHARE},
+    "Items": {"table": "rpt_pokemon_items_monthly", "name": "item_name", "rank": "item_rank", "singular": "Item", **SHARE},
+    "Abilities": {"table": "rpt_pokemon_abilities_monthly", "name": "ability_name", "rank": "ability_rank", "singular": "Ability", **SHARE},
+    "Tera types": {"table": "rpt_pokemon_tera_types_monthly", "name": "tera_type", "rank": "tera_rank", "singular": "Tera type", **SHARE},
+    "Natures": {"table": "rpt_pokemon_natures_monthly", "name": "nature_name", "rank": "nature_rank", "singular": "Nature", **SHARE},
+    "Teammates": {"table": "rpt_pokemon_teammates_monthly", "name": "teammate_name", "rank": "teammate_rank", "singular": "Teammate", **SHARE},
+    "Checks and counters": {
+        "table": "rpt_pokemon_checks_counters_monthly", "name": "counter_name", "rank": "counter_rank",
+        "singular": "Counter", "value": "ko_or_switch_rate",
+        "pick_column": "smogon_score", "pick": "sum(pick_value) / (select count(distinct month) from in_range)",
+        "measure": "KO or switch rate", "fill_zero": False,
+    },
 }
 
 # Categorical palette, in fixed slot order (blue, orange, aqua, yellow, magenta, green,
@@ -162,17 +182,18 @@ def category_history(category: str, fmt: str, cutoff: int, mon: str, start, end,
     # every user-chosen value goes in as a ? parameter.
     sql = f"""
         with in_range as (
-            select month, {cfg['name']} as thing, usage_share, {cfg['rank']} as thing_rank
+            select month, {cfg['name']} as thing, {cfg['value']} as usage_share,
+                   {cfg['pick_column']} as pick_value, {cfg['rank']} as thing_rank
             from presentation.{cfg['table']}
             where format = ? and cutoff = ? and smogon_pokemon = ?
               and month between ? and ?
         ),
         picked as (
-            select thing, max(usage_share) as peak_share
+            select thing, {cfg['pick']} as pick_score
             from in_range
             group by thing
             having min(thing_rank) <= ?
-            order by peak_share desc, thing
+            order by pick_score desc, thing
             limit ?
         ),
         -- Months where this category has data for this Pokémon. Inside those, a picked
@@ -181,11 +202,11 @@ def category_history(category: str, fmt: str, cutoff: int, mon: str, start, end,
         -- format, or Smogon didn't publish the category yet: Tera types start 2024-08),
         -- which is "unknown", not 0, so those months get no rows.
         months as (select distinct month from in_range)
-        select m.month, p.thing, coalesce(r.usage_share, 0) as usage_share, p.peak_share
+        select m.month, p.thing, coalesce(r.usage_share, 0) as usage_share, p.pick_score
         from months m
         cross join picked p
-        left join in_range r on r.month = m.month and r.thing = p.thing
-        order by m.month, p.peak_share desc
+        {'left' if cfg['fill_zero'] else 'inner'} join in_range r on r.month = m.month and r.thing = p.thing
+        order by m.month, p.pick_score desc
     """
     return query(sql, [fmt, cutoff, mon, start, end, top_n, top_n])
 
@@ -278,7 +299,10 @@ with c6:
         1,
         len(PALETTE),
         int(url["top"]) if url.get("top", "").isdigit() and 1 <= int(url["top"]) <= len(PALETTE) else len(PALETTE),
-        help="Shows the N with the highest peak share in the range, so something big for only a few months still shows up.",
+        help=(
+            "Shows the N with the highest peak share in the range, so something big for only a few months "
+            "still shows up. Checks and counters: the N with the best average score over the range."
+        ),
     )
 
 # --- Pokémon usage --------------------------------------------------------------------
@@ -315,9 +339,9 @@ if hist.empty:
 
 hist["label"] = hist["thing"].map(pretty)
 
-# Colour follows the thing, never its rank: slots go out by peak share in the range, so
-# a thing keeps its colour from month to month.
-order = hist.groupby("label")["usage_share"].max().sort_values(ascending=False).index.tolist()
+# Colour follows the thing, never its rank: slots go out by peak share in the range (peak
+# score for counters), so a thing keeps its colour from month to month.
+order = hist.groupby("label")["pick_score"].max().sort_values(ascending=False).index.tolist()
 
 st.subheader(f"{mon_label}: {category.lower()} in {format_label(fmt)}, cutoff {cutoff}")
 CATEGORY_NOTES = {
@@ -326,6 +350,12 @@ CATEGORY_NOTES = {
     "Abilities": "Share of this Pokémon's teams running each ability.",
     "Tera types": "Share of this Pokémon's teams with each Tera type. Smogon's stats include Tera types from Aug 2024 on.",
     "Natures": "Share of this Pokémon's teams with each nature (Smogon reports full EV spreads; these are summed by nature).",
+    "Teammates": "Share of this Pokémon's teams that include each teammate. A team has five partners, so shares add up to about 500%.",
+    "Checks and counters": (
+        "How often each counter KO'd this Pokémon or forced it to switch out when they met. Ranked like Smogon "
+        "does, by that rate minus 4 standard deviations, so counters with many matchups beat lucky small samples. "
+        "Smogon only lists pairs with at least 20 matchups; months below that are left out of a line."
+    ),
 }
 st.caption(CATEGORY_NOTES[category])
 first_month = hist["month"].min()
@@ -363,9 +393,9 @@ def small_multiples(hist: pd.DataFrame) -> alt.FacetChart:
             color=color(),
             opacity=alt.condition(hover, alt.value(1), alt.value(0)),
             tooltip=[
-                alt.Tooltip("label:N", title=category[:-1] if category != "Abilities" else "Ability"),
+                alt.Tooltip("label:N", title=CATEGORIES[category]["singular"]),
                 alt.Tooltip("month:T", title="Month", format="%b %Y"),
-                alt.Tooltip("usage_share:Q", title="Share", format=".1%"),
+                alt.Tooltip("usage_share:Q", title=CATEGORIES[category]["measure"], format=".1%"),
             ],
         )
         .add_params(hover)
@@ -391,7 +421,7 @@ def combined(hist: pd.DataFrame) -> alt.LayerChart:
     hover = alt.selection_point(fields=["month"], nearest=True, on="pointerover", empty=False)
     base = alt.Chart(hist).encode(
         x=X_MONTH,
-        y=alt.Y("usage_share:Q", title="Share of teams", axis=alt.Axis(format="%")),
+        y=alt.Y("usage_share:Q", title=CATEGORIES[category]["measure"], axis=alt.Axis(format="%")),
         color=color(alt.Legend(orient="top", labelLimit=200)),
     )
     lines = base.mark_line(strokeWidth=2.5).encode(
