@@ -62,7 +62,7 @@ graph LR
         M --> P[presentation<br/>wide rpt_* tables]
     end
 
-    P --> APP[App / dashboard<br/>planned]
+    P --> APP[Streamlit app<br/>app.py]
     M --> DS[Analysis &<br/>forecasting]
 ```
 
@@ -155,7 +155,14 @@ python load_pokeapi.py                          # or a subset: python load_pokea
 python load_smogon.py                           # or a range:  --start 2025-10 --end 2025-10
 
 cd dowsing_mchn && dbt build                    # dbt uses the project's own profiles.yml
+cd .. && streamlit run app.py                   # the app, at http://localhost:8501
 ```
+
+The app (`app.py`) lets you pick a Pokémon, format, rating cutoff and date range and charts how
+its moves, items, abilities, Tera types or natures changed month by month. It reads only the
+`presentation` tables, with parameterized queries on a read-only connection. It charts anything
+that was in the top N in any month of the range, with its full history, so a set that was popular
+for a few months (Tera Blast on Dragonite in 2025) still shows up.
 
 DuckDB allows one writer at a time, so close other connections before loading or running dbt.
 To browse the data, open the database read-only, for example with DuckDB's UI from an
@@ -188,7 +195,8 @@ are on the roadmap.
 - [x] Version control, pinned dependencies, Python 3.12
 - [x] CI running `dbt build` on a small data sample on every push and pull request
 - [ ] Scheduled monthly loads (GitHub Actions)
-- [ ] Cloud warehouse (MotherDuck) and an app where you pick any Pokémon, format and cutoff
+- [x] Local Streamlit app: pick any Pokémon, format, cutoff and date range
+- [ ] Cloud warehouse (MotherDuck) and hosting the app
 - [ ] Sleeper detection, backtested: high viability + low usage, rising teammate co-occurrence, set shifts → did usage rise later?
 - [ ] Usage forecasting that beats naive baselines and handles tier/ban changes
 - [ ] Backfill Gen 8 (from Nov 2019) for more training data
