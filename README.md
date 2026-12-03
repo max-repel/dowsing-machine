@@ -16,8 +16,14 @@ answers questions like:
 | **Sources** | PokeAPI (REST, 12 endpoints) · Smogon chaos JSON (monthly) |
 | **Coverage** | Gen 9, Nov 2022 – Nov 2026 (49 months), 22 formats (OU, Ubers, UU, RU, NU, PU, ZU, LC, VGC regulations), all rating cutoffs |
 | **Scale** | 103M raw teammate rows · 18.5M move rows · 1,351 Pokémon forms |
-| **Stack** | Python · dlt · DuckDB · dbt-core · Apache Arrow |
+| **Stack** | Python · dlt · DuckDB · dbt-core · Apache Arrow · Streamlit |
 | **Models / tests** | 48 dbt models · 124 data tests |
+
+![The Streamlit app: Dragonite's moves in Gen 9 OU, one small chart per move](docs/app.png)
+
+*The app (`app.py`): pick a format, rating cutoff and Pokémon to see how its moves, items,
+abilities, Tera types or natures changed month by month. Here, Dragonite's Extreme Speed dips in
+2025 while Tera Blast climbs.*
 
 ## Example: Dragonite in Gen 9 OU
 
