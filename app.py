@@ -245,7 +245,7 @@ st.caption(
     "(Pokémon Showdown ladder, Gen 9)."
 )
 
-if not os.path.exists(DB_PATH):
+if not DB_PATH.startswith("md:") and not os.path.exists(DB_PATH):
     st.error(f"Database not found at `{DB_PATH}`. Run the loaders and `dbt build` first.")
     st.stop()
 
