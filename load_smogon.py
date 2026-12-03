@@ -9,6 +9,7 @@ import re
 import orjson
 import aiohttp
 import asyncio
+import hashlib
 from urllib.parse import urljoin
 
 
@@ -26,18 +27,20 @@ con = duckdb.connect("dowsing-machine.duckdb")
 # """)
 # quit()
 
-con.execute("CREATE SEQUENCE IF NOT EXISTS seq_metagame START WITH 1;")
-
-# Create table
-con.execute("""
-CREATE TABLE IF NOT EXISTS metagames (
-    metagame_id INTEGER PRIMARY KEY DEFAULT NEXTVAL('seq_metagame'),
-    full_metagame TEXT UNIQUE,
-    metagame TEXT,
-    generation INTEGER,
-    cutoff INTEGER
-);
-""")
+# metagames used to be a native DuckDB table with sequence-generated IDs, which
+# drifted out of sync with the Parquet files whenever the DB was rebuilt.
+# It is now a Parquet-backed view like every other table (see write_table), so
+# move the old table aside (kept as metagames_legacy so the old
+# metagame_id -> full_metagame mapping isn't lost) and drop its sequence.
+_old_metagames = con.execute(
+    "SELECT table_type FROM information_schema.tables WHERE table_name = 'metagames'"
+).fetchone()
+if _old_metagames and _old_metagames[0] == "BASE TABLE":
+    # copy rather than rename: a renamed table keeps its dependency on the
+    # sequence, which would block dropping it
+    con.execute("CREATE OR REPLACE TABLE metagames_legacy AS SELECT * FROM metagames;")
+    con.execute("DROP TABLE metagames;")
+con.execute("DROP SEQUENCE IF EXISTS seq_metagame;")
 
 # Helpers
 def normalize_name(name):
@@ -228,7 +231,7 @@ type_cache = build_cache(con, "pokemon_types_def", "type_id")
 nature_cache = build_cache(con, "natures", "nature_id")
 
 # Writer for parquet folders
-def write_table(name, columns, rows, month_str):
+def write_table(name, columns, rows, month_str, distinct=False):
 
     if not rows:
         return
@@ -247,7 +250,7 @@ def write_table(name, columns, rows, month_str):
     con.execute(
         f"""
         CREATE OR REPLACE VIEW {name} AS
-        SELECT * FROM read_parquet('{(table_folder / "*.parquet").as_posix()}');
+        SELECT {"DISTINCT " if distinct else ""}* FROM read_parquet('{(table_folder / "*.parquet").as_posix()}');
         """
     )
 
@@ -306,48 +309,12 @@ def get_generation_from_metagame(metagame):
     m = re.match(r"gen([1-9])", metagame.lower())
     return int(m.group(1)) if m else 6
 
-def get_or_create_metagame_id(con, full_metagame, metagame, cutoff, generation):
-
-    # row = con.execute(
-    #     "SELECT metagame_id FROM metagames WHERE full_metagame = ?",
-    #     [full_metagame],
-    # ).fetchone()
-
-    # if row is not None:
-    #     return row[0]
-
-    # new_id = con.execute("SELECT nextval('seq_metagame')").fetchone()[0]
-    # con.execute(
-    #     """
-    #     INSERT INTO metagames_test (metagame_id, full_metagame, metagame, cutoff, generation)
-    #     VALUES (?, ?, ?, ?, ?)
-    #     """,
-    #     [new_id, full_metagame, metagame, cutoff, generation],
-    # )
-
-    # return new_id
-    row = con.execute(
-        "SELECT metagame_id FROM metagames WHERE full_metagame = ?",
-        [full_metagame],
-    ).fetchone()
-
-    if row:
-        return row[0]
-
-    try:
-        con.execute("""
-            INSERT INTO metagames (full_metagame, metagame, cutoff, generation)
-            VALUES (?, ?, ?, ?)
-        """, [full_metagame, metagame, cutoff, generation])
-    except Exception:
-        # Another thread inserted it at the same moment
-        pass
-
-    row = con.execute("""
-        SELECT metagame_id FROM metagames WHERE full_metagame = ?
-    """, [full_metagame]).fetchone()
-
-    return row[0]
+def metagame_id_for(full_metagame):
+    # Deterministic surrogate key: the same full_metagame (e.g. "gen9ou-1695")
+    # always gets the same ID, no matter when or in what order months are loaded.
+    # Signed 64-bit so it fits DuckDB's BIGINT.
+    digest = hashlib.blake2b(full_metagame.encode("utf-8"), digest_size=8).digest()
+    return int.from_bytes(digest, "big", signed=True)
 
 
 
@@ -365,6 +332,7 @@ def process_jsons(month, json_files_data):
     smogon_natures_rows = []
     smogon_checks_rows = []
     monthly_stats_seen = set()
+    metagames_rows = {}
 
     battle_formats_dict = {}
     month_date = month + "-01"
@@ -401,11 +369,14 @@ def process_jsons(month, json_files_data):
         #     monthly_stats_rows.append((metagame, month_date, num_battles))
         #     monthly_stats_seen.add(metagame)
 
-        metagame_id = get_or_create_metagame_id(con, full_metagame, metagame, cutoff, generation)
+        metagame_id = metagame_id_for(full_metagame)
+        metagames_rows[full_metagame] = (metagame_id, full_metagame, metagame, generation, int(cutoff))
 
-        if metagame not in monthly_stats_seen:
+        # One row per format+cutoff so every metagame_id used in the fact
+        # tables has a matching monthly_stats row
+        if full_metagame not in monthly_stats_seen:
             monthly_stats_rows.append((metagame_id, metagame, month_date, num_battles))
-            monthly_stats_seen.add(metagame)
+            monthly_stats_seen.add(full_metagame)
 
         # Set to remove duplicates from inverse entries for smogon_teammates
         seen_pairs = set()
@@ -530,7 +501,8 @@ def process_jsons(month, json_files_data):
     # Writer
 
     #write_table("battle_formats", ["battle_format_id", "full_metagame", "name", "cutoff", "generation"], battle_formats_rows, month)
-    write_table("monthly_stats", ["metagame_id","metagame", "month", "num_battles"], monthly_stats_rows, month)
+    write_table("metagames", ["metagame_id", "full_metagame", "metagame", "generation", "cutoff"], list(metagames_rows.values()), month, distinct=True)
+    write_table("monthly_stats",["metagame_id","metagame", "month", "num_battles"], monthly_stats_rows, month)
     write_table("pokemon_usage", ["pokemon_id","raw_count","usage_percent","players_used","gxe_top","gxe_99","gxe_95","metagame_id","month"], pokemon_usage_rows, month)
     write_table("smogon_abilities", ["pokemon_id","ability_id","ability_count","ability_perc","month","metagame","metagame_id"], smogon_abilities_rows, month)
     write_table("smogon_items", ["pokemon_id","item_id","item_count","item_perc","month","metagame","metagame_id"], smogon_items_rows, month)
