@@ -1,0 +1,20 @@
+version: 2
+
+sources:
+  - name: smogon
+    description: >
+      Smogon monthly usage stats (chaos JSON), loaded by load_smogon.py (dlt,
+      incremental by file). Every table is keyed by month + format + cutoff
+      (+ pokemon). Names are exactly as Smogon writes them; weights are raw.
+    schema: smogon_raw
+    tables:
+      - name: smogon_formats
+        description: One row per loaded file (month, format, rating cutoff).
+      - name: smogon_usage
+      - name: smogon_abilities
+      - name: smogon_items
+      - name: smogon_moves
+      - name: smogon_tera_types
+      - name: smogon_spreads
+      - name: smogon_teammates
+      - name: smogon_checks_counters

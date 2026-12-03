@@ -1,0 +1,6 @@
+# Pinned to the versions the pipeline was built and tested with (Python 3.9).
+dlt[duckdb]==1.25.0
+duckdb==1.4.1
+pyarrow==21.0.0
+dbt-core==1.10.22
+dbt-duckdb==1.10.0

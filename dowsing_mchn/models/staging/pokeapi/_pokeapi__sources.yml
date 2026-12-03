@@ -1,0 +1,30 @@
+version: 2
+
+sources:
+  - name: pokeapi
+    description: >
+      PokeAPI reference data, loaded by load_pokeapi.py (dlt, full refresh).
+      Nested lists become child tables named parent__child, linked by
+      child._dlt_parent_id = parent._dlt_id.
+    schema: pokeapi_raw
+    tables:
+      - name: pokemon
+      - name: pokemon__stats
+      - name: pokemon__types
+      - name: pokemon__abilities
+      - name: pokemon__moves
+      - name: pokemon__moves__version_group_details
+      - name: pokemon_species
+      - name: pokemon_species__varieties
+      - name: move
+      - name: move__effect_entries
+      - name: ability
+      - name: ability__effect_entries
+      - name: item
+      - name: type
+      - name: type__damage_relations__double_damage_to
+      - name: type__damage_relations__half_damage_to
+      - name: type__damage_relations__no_damage_to
+      - name: nature
+      - name: generation
+      - name: version_group

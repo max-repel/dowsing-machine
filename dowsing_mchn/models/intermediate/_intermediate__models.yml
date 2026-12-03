@@ -1,0 +1,48 @@
+version: 2
+
+# These tests are the safety net the old loader lacked: if Smogon starts using a
+# name we can't match, not_null on the ID fails the build instead of silently
+# dropping rows. Fix it by adding a row to seeds/smogon_name_aliases.csv.
+
+models:
+  - name: int_smogon__pokemon_map
+    description: Every Smogon Pokémon name -> PokeAPI pokemon_id, and how it was matched.
+    columns:
+      - name: smogon_showdown_id
+        data_tests: [unique, not_null]
+      - name: pokemon_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_pokeapi__pokemon')
+                field: pokemon_id
+      - name: match_method
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['alias', 'exact', 'species_default']
+
+  - name: int_smogon__item_map
+    description: Every Smogon item -> PokeAPI item_id.
+    columns:
+      - name: smogon_showdown_id
+        data_tests: [unique, not_null]
+      - name: item_id
+        data_tests: [not_null]
+
+  - name: int_smogon__move_map
+    description: Every Smogon move -> PokeAPI move_id.
+    columns:
+      - name: smogon_showdown_id
+        data_tests: [unique, not_null]
+      - name: move_id
+        data_tests: [not_null]
+
+  - name: int_smogon__ability_map
+    description: Every Smogon ability -> PokeAPI ability_id.
+    columns:
+      - name: smogon_showdown_id
+        data_tests: [unique, not_null]
+      - name: ability_id
+        data_tests: [not_null]

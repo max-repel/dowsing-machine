@@ -1,0 +1,43 @@
+name: 'dowsing_mchn'
+version: '1.0.0'
+profile: 'dowsing_mchn'
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+# Layers, each in its own DuckDB schema (see macros/generate_schema_name.sql):
+#   staging      - one model per raw table: rename, cast, light cleanup. Views.
+#   intermediate - joins and name matching between sources. Tables.
+#   marts        - star schema for analysis: dim_* and fct_*. Tables.
+#   presentation - wide rpt_* tables for the app: names joined, ranks precomputed. Tables.
+models:
+  dowsing_mchn:
+    staging:
+      +materialized: view
+      +schema: staging
+    intermediate:
+      +materialized: table
+      +schema: intermediate
+    marts:
+      +materialized: table
+      +schema: marts
+    presentation:
+      +materialized: table
+      +schema: presentation
+
+vars:
+  # fct_teammates_monthly keeps pairs where at least this share of the Pokémon's
+  # teams include the teammate. The full data is in stg_smogon__teammates.
+  min_teammate_share: 0.01
+
+seeds:
+  dowsing_mchn:
+    +schema: seeds

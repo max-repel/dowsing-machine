@@ -1,0 +1,10 @@
+# Project-level profile: dbt finds this file when run from this folder, so the
+# project works without anything in ~/.dbt. DuckDB needs no credentials.
+dowsing_mchn:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      # The warehouse both dlt loaders write to (one folder up).
+      path: "{{ env_var('DOWSING_DB_PATH', '../dowsing_machine.duckdb') }}"
+      threads: 4

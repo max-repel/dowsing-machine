@@ -1,0 +1,40 @@
+entity,smogon_showdown_id,pokeapi_name,reason
+pokemon,indeedeef,indeedee-female,Smogon uses -F for female forms
+pokemon,basculegionf,basculegion-female,Smogon uses -F for female forms
+pokemon,oinkolognef,oinkologne-female,Smogon uses -F for female forms
+pokemon,meowsticf,meowstic-female,Smogon uses -F for female forms
+pokemon,ogerponwellspring,ogerpon-wellspring-mask,PokeAPI adds -mask
+pokemon,ogerponhearthflame,ogerpon-hearthflame-mask,PokeAPI adds -mask
+pokemon,ogerponcornerstone,ogerpon-cornerstone-mask,PokeAPI adds -mask
+pokemon,necrozmaduskmane,necrozma-dusk,PokeAPI drops -mane
+pokemon,necrozmadawnwings,necrozma-dawn,PokeAPI drops -wings
+pokemon,taurospaldea,tauros-paldea-combat-breed,PokeAPI adds -breed
+pokemon,taurospaldeacombat,tauros-paldea-combat-breed,PokeAPI adds -breed
+pokemon,taurospaldeablaze,tauros-paldea-blaze-breed,PokeAPI adds -breed
+pokemon,taurospaldeaaqua,tauros-paldea-aqua-breed,PokeAPI adds -breed
+pokemon,taurospaldeafire,tauros-paldea-blaze-breed,Early Gen 9 Smogon name for Blaze Breed
+pokemon,taurospaldeawater,tauros-paldea-aqua-breed,Early Gen 9 Smogon name for Aqua Breed
+pokemon,squawkabillyblue,squawkabilly-blue-plumage,PokeAPI adds -plumage
+pokemon,squawkabillywhite,squawkabilly-white-plumage,PokeAPI adds -plumage
+pokemon,squawkabillyyellow,squawkabilly-yellow-plumage,PokeAPI adds -plumage
+pokemon,rockruffdusk,rockruff-own-tempo,Own Tempo Rockruff evolves into Dusk Lycanroc
+pokemon,arceusbug,arceus,Arceus types are forms only (types differ from base arceus)
+pokemon,arceusdark,arceus,Arceus types are forms only (types differ from base arceus)
+pokemon,arceusdragon,arceus,Arceus types are forms only (types differ from base arceus)
+pokemon,arceuselectric,arceus,Arceus types are forms only (types differ from base arceus)
+pokemon,arceusfairy,arceus,Arceus types are forms only (types differ from base arceus)
+pokemon,arceusfighting,arceus,Arceus types are forms only (types differ from base arceus)
+pokemon,arceusfire,arceus,Arceus types are forms only (types differ from base arceus)
+pokemon,arceusflying,arceus,Arceus types are forms only (types differ from base arceus)
+pokemon,arceusghost,arceus,Arceus types are forms only (types differ from base arceus)
+pokemon,arceusgrass,arceus,Arceus types are forms only (types differ from base arceus)
+pokemon,arceusground,arceus,Arceus types are forms only (types differ from base arceus)
+pokemon,arceusice,arceus,Arceus types are forms only (types differ from base arceus)
+pokemon,arceuspoison,arceus,Arceus types are forms only (types differ from base arceus)
+pokemon,arceuspsychic,arceus,Arceus types are forms only (types differ from base arceus)
+pokemon,arceusrock,arceus,Arceus types are forms only (types differ from base arceus)
+pokemon,arceussteel,arceus,Arceus types are forms only (types differ from base arceus)
+pokemon,arceuswater,arceus,Arceus types are forms only (types differ from base arceus)
+item,prettyfeather,pretty-wing,Renamed Pretty Wing -> Pretty Feather in Gen 9
+item,leek,stick,PokeAPI still uses the old name Stick
+move,visegrip,vice-grip,Smogon spells it Vise Grip
