@@ -51,6 +51,36 @@ partly recovered. Item data shows the same kind of shifts: Heavy-Duty Boots fell
 and Loaded Dice entered the top 3 in May 2024. Shifts like these are the signal the planned
 sleeper-detection work builds on.
 
+## More from the app
+
+Each view below is one link: the app keeps its selection in the URL, for example
+`?format=gen9ou&cutoff=1695&pokemon=zapdos&show=natures&top=4`. All four are Gen 9 OU at the
+1695 cutoff.
+
+**Items: Landorus-Therian switched to Rocky Helmet.** Rocky Helmet rose from 18% to 87% of
+Landorus-T teams between May 2023 and April 2024, while Leftovers fell from 49% to almost nothing.
+Choice Scarf has been climbing in 2026 (up to 41% in September).
+
+![Landorus-Therian's items over time](docs/app_items.png)
+
+**Abilities: Cinderace stopped being an automatic Libero pick.** Libero was on 99% of
+Cinderace in December 2022. By July 2023 Blaze was on 63%, and since then the two have swung
+between roughly 25% and 75% each.
+
+![Cinderace's abilities over time](docs/app_abilities.png)
+
+**Tera types: Garchomp leaned into Tera Ghost.** Tera Ghost went from 29% to 64% of Garchomp teams
+between August 2024 and August 2026, and Tera Poison went from nothing to 26% in 2026.
+Smogon's stats only include Tera types from August 2024, so the chart starts there.
+
+![Garchomp's Tera types over time](docs/app_tera.png)
+
+**Natures: Zapdos went from offensive to defensive.** Timid (fast, offensive) was on 82% of Zapdos
+in August 2023; by September 2024 Bold (physically defensive) was on 80%, and Bold has stayed ahead
+ever since.
+
+![Zapdos's natures over time](docs/app_natures.png)
+
 ## Architecture
 
 ```mermaid
@@ -166,8 +196,8 @@ cd .. && streamlit run app.py                   # the app, at http://localhost:8
 
 The app (`app.py`) lets you pick a Pokémon, format, rating cutoff and date range and charts how
 its moves, items, abilities, Tera types or natures changed month by month. It reads only the
-`presentation` tables, with parameterized queries on a read-only connection. It charts anything
-that was in the top N in any month of the range, with its full history, so a set that was popular
+`presentation` tables, with parameterized queries on a read-only connection. The current selection
+is kept in the URL, so any view can be shared as a link. It charts anything that was in the top N in any month of the range, with its full history, so a set that was popular
 for a few months (Tera Blast on Dragonite in 2025) still shows up.
 
 DuckDB allows one writer at a time, so close other connections before loading or running dbt.

@@ -201,6 +201,18 @@ if not os.path.exists(DB_PATH):
 
 fmts = formats()
 
+# The URL carries the current selection (?format=gen9ou&cutoff=1695&pokemon=dragonite&show=items),
+# so any view can be shared or bookmarked as a link. Values from the URL are only used to
+# pick among the dropdowns' own options, so a bad link falls back to the defaults.
+url = st.query_params
+SHOW_SLUGS = {name: name.split()[0].lower() for name in CATEGORIES}  # "Tera types" -> "tera"
+
+
+def index_of(options, value, default: int) -> int:
+    options = list(options)
+    return options.index(value) if value in options else default
+
+
 # Filters live in one row above the charts so the chart's context is always in view.
 c1, c2, c3, c4 = st.columns([2, 1.2, 2.2, 1.2])
 
@@ -208,7 +220,7 @@ with c1:
     fmt = st.selectbox(
         "Format",
         fmts["format"],
-        index=int(fmts.index[fmts["format"] == "gen9ou"][0]) if "gen9ou" in set(fmts["format"]) else 0,
+        index=index_of(fmts["format"], url.get("format"), index_of(fmts["format"], "gen9ou", 0)),
         format_func=format_label,
     )
 
@@ -219,7 +231,7 @@ with c2:
     cutoff = st.selectbox(
         "Rating cutoff",
         cutoffs,
-        index=max(len(cutoffs) - 2, 0),
+        index=index_of(cutoffs, int(url["cutoff"]) if url.get("cutoff", "").isdigit() else None, max(len(cutoffs) - 2, 0)),
         help=(
             "Smogon weights each team by its player's rating. 0 counts every game equally "
             f"(all players); {cutoffs[-1]} counts only the top of the ladder. Higher cutoffs "
@@ -233,14 +245,16 @@ with c3:
     mon = st.selectbox(
         "Pokémon",
         mons["smogon_pokemon"],
-        index=int(mons.index[mons["smogon_pokemon"] == default_mon][0]),
+        index=index_of(mons["smogon_pokemon"], url.get("pokemon"), index_of(mons["smogon_pokemon"], default_mon, 0)),
         format_func=dict(zip(mons["smogon_pokemon"], mons["label"])).get,
         help="Sorted by peak usage in this format. Type to search.",
     )
 mon_label = mons.loc[mons["smogon_pokemon"] == mon, "label"].iloc[0]
 
 with c4:
-    category = st.selectbox("Show", list(CATEGORIES))
+    category = st.selectbox(
+        "Show", list(CATEGORIES), index=index_of(SHOW_SLUGS.values(), url.get("show"), 0)
+    )
 
 months = months_for(fmt, cutoff)
 c5, c6 = st.columns([3, 1])
@@ -259,7 +273,7 @@ with c6:
         "Top N",
         1,
         len(PALETTE),
-        len(PALETTE),
+        int(url["top"]) if url.get("top", "").isdigit() and 1 <= int(url["top"]) <= len(PALETTE) else len(PALETTE),
         help="Shows the N with the highest peak share in the range, so something big for only a few months still shows up.",
     )
 
@@ -395,7 +409,18 @@ def combined(hist: pd.DataFrame) -> alt.LayerChart:
     return (lines + points + rule).properties(height=420)
 
 
-view = st.segmented_control("View", ["Separate", "Combined"], default="Separate", label_visibility="collapsed")
+view = st.segmented_control(
+    "View",
+    ["Separate", "Combined"],
+    default="Combined" if url.get("view") == "combined" else "Separate",
+    label_visibility="collapsed",
+)
+st.query_params.update(
+    format=fmt, cutoff=str(cutoff), pokemon=mon, show=SHOW_SLUGS[category], top=str(top_n),
+    **({"view": "combined"} if view == "Combined" else {}),
+)
+if view != "Combined" and "view" in st.query_params:
+    del st.query_params["view"]
 if view == "Combined":
     st.caption("Click a legend entry to highlight it; shift-click to add more, double-click to reset.")
     st.altair_chart(combined(hist), width="stretch")
