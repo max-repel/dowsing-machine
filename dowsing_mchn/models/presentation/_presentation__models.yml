@@ -26,6 +26,28 @@ models:
                 values: [normal, fire, water, grass, electric, ice, fighting, poison, ground,
                          flying, psychic, bug, rock, ghost, dragon, dark, steel, fairy]
 
+  - name: rpt_format_usage_monthly
+    description: >
+      Every Pokémon's usage per month, format and cutoff, for the app's format overview:
+      display name, types and sprite (from rpt_pokemon, which already fixes Arceus forms'
+      types), usage_rate and its change from fct_usage_monthly, usage_rank (row_number, so
+      "usage_rank <= N" returns exactly N), last month's rank, and the month's battle count.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "month || '-' || format || '-' || cutoff || '-' || smogon_pokemon"
+    columns:
+      - name: display_name
+        data_tests: [not_null]
+      - name: usage_rate
+        description: Share of all teams in the format using this Pokémon (adds up to ~6 per month).
+        data_tests: [not_null]
+      - name: usage_rank
+        description: 1 = most used. Ties broken by Showdown ID, so ranks are unique per month.
+        data_tests: [not_null]
+      - name: num_battles
+        data_tests: [not_null]
+
   - name: rpt_pokemon_moves_monthly
     description: >
       Moves per Pokémon, month, format and cutoff, with move and Pokémon names, the
