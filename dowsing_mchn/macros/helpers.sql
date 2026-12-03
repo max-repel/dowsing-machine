@@ -14,3 +14,18 @@
 {% macro id_from_url(column) -%}
     cast(regexp_extract({{ column }}, '/(\d+)/?$', 1) as integer)
 {%- endmacro %}
+
+
+{#
+    A distinct name for a Pokémon seen in Smogon's data. PokeAPI names are unique except
+    where several Smogon forms map to one PokeAPI Pokémon (all 17 Arceus types -> 'arceus'):
+    those get the form from the Showdown ID ('arceus' + 'arceusfire' -> 'arceus-fire').
+#}
+{% macro smogon_form_name(pokemon_name, smogon_id) -%}
+    case
+        when {{ smogon_id }} != {{ to_showdown_id(pokemon_name) }}
+         and starts_with({{ smogon_id }}, {{ to_showdown_id(pokemon_name) }})
+        then {{ pokemon_name }} || '-' || substr({{ smogon_id }}, length({{ to_showdown_id(pokemon_name) }}) + 1)
+        else {{ pokemon_name }}
+    end
+{%- endmacro %}

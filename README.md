@@ -17,12 +17,12 @@ answers questions like:
 | **Coverage** | Gen 9, Nov 2022 – Nov 2026 (49 months), 25 formats (OU, Ubers, UU, RU, NU, PU, ZU, LC, VGC regulations incl. Pokémon Champions), all rating cutoffs |
 | **Scale** | 107M raw teammate rows · 19.4M move rows · 1,351 Pokémon forms |
 | **Stack** | Python · dlt · DuckDB · dbt-core · Apache Arrow · Streamlit |
-| **Models / tests** | 48 dbt models · 125 data tests |
+| **Models / tests** | 50 dbt models · 136 data tests |
 
 ![The Streamlit app: Dragonite's moves in Gen 9 OU, one small chart per move](docs/app.png)
 
 *The app (`app.py`): pick a format, rating cutoff and Pokémon to see how its moves, items,
-abilities, Tera types or natures changed month by month. Here, Dragonite's Extreme Speed dips in
+abilities, Tera types, natures, teammates or checks and counters changed month by month. Here, Dragonite's Extreme Speed dips in
 2025 while Tera Blast climbs.*
 
 ## Example: Dragonite in Gen 9 OU
@@ -113,7 +113,7 @@ reloading data.
 | `staging` | views | One model per raw table: rename, cast, light cleanup. Builds the cross-source join key with `to_showdown_id()` (lowercase alphanumerics). |
 | `intermediate` | tables | Resolves Smogon names to PokeAPI IDs for Pokémon, moves, items and abilities. Computes each Pokémon's total weight, the denominator for every share. |
 | `marts` | tables | Star schema. Dimensions: `dim_pokemon`, `dim_move`, `dim_item`, `dim_ability`, `dim_nature`, `dim_format`. Facts per month × format × rating cutoff: usage (with rank and month-over-month change), moves, items, abilities, Tera types, natures, teammates, checks & counters, battles per format. |
-| `presentation` | tables | Wide `rpt_pokemon_*_monthly` tables for the app: names joined in, ranks precomputed, so every app query is a simple filter. They never define metrics, only reshape the marts. |
+| `presentation` | tables | Wide `rpt_pokemon_*_monthly` tables for the app (moves, items, abilities, Tera types, natures, teammates, checks & counters): names joined in, ranks precomputed, so every app query is a simple filter. They never define metrics, only reshape the marts. |
 
 ## Design decisions
 
@@ -150,6 +150,18 @@ per Pokémon (four per set), items/abilities/natures to 1, teammates to ~5.
 1% of a Pokémon's teams include the teammate (`var('min_teammate_share')`) leaves 31M rows, and the
 full data stays available in staging.
 
+**Presentation tables keep only what the app can show.** For teammates and checks and counters, the
+presentation tables keep every month of each pair that was in the Pokémon's top 10 in at least one
+month (`var('rpt_top_partners')`): 17M of 31M teammate rows and 3.8M of 11.8M counter rows. The app
+only charts things that were in the top N (8 at most) at some point, so nothing it can draw is lost.
+A simpler "top 20 per month" cut would have made lines drop to 0 whenever a partner slipped to
+rank 21, even though the 21st partner typically still has a 6% share.
+
+**Counters are ranked by Smogon's score, not their rate.** A counter's KO-or-switch rate from 20
+matchups is noise. Smogon ranks by `rate − 4 × std dev`, and the app picks which counters to chart
+by that score averaged over the selected months, so one lucky month doesn't put Golduck above Great
+Tusk as a Dragonite counter. The chart still plots the rate, which is easier to read.
+
 ## Testing
 
 125 dbt tests, run on every `dbt build`, and in CI on every push and pull request
@@ -162,7 +174,8 @@ format change, so both parsing paths are tested every run.
   presentation tables
 - `relationships` tests from facts to their dimensions (moves, items, abilities, natures, usage, formats)
 - A custom `value_between` generic test keeping shares in [0, 1]
-- A row-count test proving presentation tables neither drop nor duplicate fact rows
+- A row-count test proving presentation tables neither drop nor duplicate fact rows, and for
+  the two filtered ones (teammates, checks and counters), that every top-10 row of the fact is kept
 - Tests that are expected to fail occasionally are set to warn, with a threshold. Example: 82 of
   31M teammate rows exceed a share of 1, all for Pokémon used on ≤7 teams (a Smogon weighting
   quirk), so the test warns above 0 and only errors above 1,000.
@@ -210,7 +223,8 @@ cd .. && streamlit run app.py                   # the app, at http://localhost:8
 ```
 
 The app (`app.py`) lets you pick a Pokémon, format, rating cutoff and date range and charts how
-its moves, items, abilities, Tera types or natures changed month by month. It reads only the
+its moves, items, abilities, Tera types, natures, teammates or checks and counters changed month
+by month. It reads only the
 `presentation` tables, with parameterized queries on a read-only connection. The current selection
 is kept in the URL, so any view can be shared as a link. It charts anything that was in the top N in any month of the range, with its full history, so a set that was popular
 for a few months (Tera Blast on Dragonite in 2025) still shows up.

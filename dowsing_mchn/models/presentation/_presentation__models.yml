@@ -4,6 +4,8 @@ version: 2
 # Each rpt_* model reshapes one fact table (names from the dims joined in, ranks
 # precomputed) and never redefines a metric. Change metrics in the marts.
 # tests/assert_rpt_rowcounts_match_facts.sql checks no fact rows are lost in the joins.
+# The teammates and checks/counters tables are deliberate subsets (pairs ever in the top N);
+# tests/assert_rpt_partners_keep_top_ranks.sql checks those instead.
 
 models:
   - name: rpt_pokemon_moves_monthly
@@ -124,4 +126,55 @@ models:
         description: Share of this Pokémon's teams using the nature. Adds up to 1 per Pokémon.
       - name: nature_rank
         description: 1 = most used. Ties broken by nature name, so ranks are unique per Pokémon.
+        data_tests: [not_null]
+
+  - name: rpt_pokemon_teammates_monthly
+    description: >
+      Teammates per Pokémon, month, format and cutoff, with names, the Pokémon's own usage,
+      and teammate_rank (1 = most common partner). A subset of fct_teammates_monthly: every
+      month of each pair that was in the Pokémon's top var('rpt_top_partners') at least once.
+      Filter by smogon_pokemon, not pokemon_name: Arceus forms share pokemon_name 'arceus'.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "month || '-' || format || '-' || cutoff || '-' || smogon_pokemon || '-' || smogon_teammate"
+    columns:
+      - name: pokemon_name
+        data_tests: [not_null]
+      - name: teammate_name
+        description: PokeAPI name, plus the form for forms PokeAPI merges ('arceus-fire').
+        data_tests: [not_null]
+      - name: pokemon_usage_rate
+        description: Share of all teams in the format using this Pokémon (from fct_usage_monthly).
+        data_tests: [not_null]
+      - name: usage_share
+        description: Share of this Pokémon's teams that include the teammate. Adds up to ~5 (five partners per team).
+      - name: teammate_rank
+        description: 1 = most common, ranked among all teammates in the fact. Ties broken by Showdown ID.
+        data_tests: [not_null]
+
+  - name: rpt_pokemon_checks_counters_monthly
+    description: >
+      Checks and counters per Pokémon, month, format and cutoff, with names, the Pokémon's
+      own usage, and counter_rank (1 = best counter by smogon_score). A subset of
+      fct_checks_counters_monthly: every month of each pair that was in the top
+      var('rpt_top_partners') at least once. Smogon only lists pairs with 20+ matchups.
+      Filter by smogon_pokemon, not pokemon_name: Arceus forms share pokemon_name 'arceus'.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "month || '-' || format || '-' || cutoff || '-' || smogon_pokemon || '-' || smogon_counter"
+    columns:
+      - name: pokemon_name
+        data_tests: [not_null]
+      - name: counter_name
+        description: PokeAPI name, plus the form for forms PokeAPI merges ('arceus-fire').
+        data_tests: [not_null]
+      - name: pokemon_usage_rate
+        description: Share of all teams in the format using this Pokémon (from fct_usage_monthly).
+        data_tests: [not_null]
+      - name: ko_or_switch_rate
+        description: Share of matchups where the counter KO'd this Pokémon or forced it to switch out.
+      - name: counter_rank
+        description: 1 = best, by smogon_score (ko_or_switch_rate - 4 * std_dev). Ties broken by Showdown ID.
         data_tests: [not_null]
