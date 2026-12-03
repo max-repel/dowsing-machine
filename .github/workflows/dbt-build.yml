@@ -1,0 +1,71 @@
+# Runs the whole pipeline on a small data sample on every push and pull request:
+# load PokeAPI + a slice of Smogon into a fresh DuckDB file, then `dbt build`
+# (all models, seeds and tests). Catches broken SQL, failing data tests and new
+# Smogon names the alias seed doesn't cover yet, before they reach main.
+name: dbt build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch cancels the older run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Both loaders and dbt's profile read this, so CI never touches a real warehouse.
+  DOWSING_DB_PATH: ${{ github.workspace }}/ci/dowsing_ci.duckdb
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  dbt-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      # PokeAPI is a full refresh of thousands of requests (~8 min). Loading it on every push
+      # would be slow and unfair to a free API, so the raw load is cached for a week,
+      # and reloaded sooner whenever load_pokeapi.py changes.
+      - name: Compute cache week
+        id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore PokeAPI raw data
+        id: pokeapi-cache
+        uses: actions/cache@v4
+        with:
+          path: ci/pokeapi.duckdb
+          key: pokeapi-${{ steps.week.outputs.week }}-${{ hashFiles('load_pokeapi.py', 'requirements.txt') }}
+
+      - name: Load PokeAPI (cache miss only)
+        if: steps.pokeapi-cache.outputs.cache-hit != 'true'
+        env:
+          DOWSING_DB_PATH: ${{ github.workspace }}/ci/pokeapi.duckdb
+        run: |
+          mkdir -p ci
+          python load_pokeapi.py
+
+      - name: Start the CI warehouse from the PokeAPI data
+        run: cp ci/pokeapi.duckdb "$DOWSING_DB_PATH"
+
+      # Feb 2026 stores Checks and Counters as lists, Mar 2026 as dicts:
+      # loading both keeps parse_check() tested on each format.
+      - name: Load a Smogon sample (gen9ou, Feb-Mar 2026)
+        run: python load_smogon.py --start 2026-02 --end 2026-03 --formats gen9ou
+
+      - name: dbt build
+        working-directory: dowsing_mchn
+        run: dbt build

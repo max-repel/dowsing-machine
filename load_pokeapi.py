@@ -13,8 +13,11 @@ changes, and PokeAPI's IDs have gaps (Pokémon go 1-1025, then forms start at 10
 Usage:
     python load_pokeapi.py                       # all endpoints
     python load_pokeapi.py pokemon type          # only some, for quick dev runs
+
+Writes to dowsing_machine.duckdb, or to $DOWSING_DB_PATH if set (CI uses its own file).
 """
 
+import os
 import sys
 
 import dlt
@@ -85,7 +88,7 @@ def pokeapi_source(endpoints: list = ENDPOINTS):
 if __name__ == "__main__":
     pipeline = dlt.pipeline(
         pipeline_name="pokeapi",
-        destination=dlt.destinations.duckdb("dowsing_machine.duckdb"),
+        destination=dlt.destinations.duckdb(os.environ.get("DOWSING_DB_PATH", "dowsing_machine.duckdb")),
         dataset_name="pokeapi_raw",
         progress="log",
     )

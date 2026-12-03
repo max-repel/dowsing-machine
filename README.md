@@ -1,5 +1,7 @@
 # dowsing-machine
 
+[![dbt build](https://github.com/max-repel/dowsing-machine/actions/workflows/dbt-build.yml/badge.svg)](https://github.com/max-repel/dowsing-machine/actions/workflows/dbt-build.yml)
+
 An ELT pipeline and warehouse for competitive Pokémon analytics. It loads
 [PokeAPI](https://pokeapi.co/) game data and [Smogon's monthly usage statistics](https://www.smogon.com/stats/)
 into DuckDB with **dlt**, then models them with **dbt** into a tested star schema that
@@ -114,7 +116,11 @@ full data stays available in staging.
 
 ## Testing
 
-124 dbt tests, run on every `dbt build`:
+124 dbt tests, run on every `dbt build`, and in CI on every push and pull request
+([workflow](.github/workflows/dbt-build.yml)). CI loads PokeAPI (cached weekly, to go easy on a
+free API) plus two months of gen9ou into a fresh DuckDB file, then runs the full `dbt build`.
+The two months are February and March 2026, on either side of Smogon's checks-and-counters
+format change, so both parsing paths are tested every run.
 
 - `unique` / `not_null` on dimension keys, and composite-key uniqueness on usage, format and all
   presentation tables
