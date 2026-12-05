@@ -153,6 +153,19 @@ partitions.
 The load also flags Gen 9 tier- or VGC-looking formats that are new this month and that the
 loader's format regexes don't match, so a new tier or a renamed format isn't skipped silently.
 
+One Smogon table's path through the warehouse, as Dagster draws it (green = materialized):
+
+![Dagster lineage: smogon_moves through staging, intermediate, marts and presentation to the MotherDuck publish](docs/dagster_lineage.png)
+
+Every month since November 2022 is a partition of the Smogon tables:
+
+![Dagster partitions view: 49 monthly partitions of smogon_usage, all materialized](docs/dagster_partitions.png)
+
+A test run of the automation: the sensor finds November's files and loads that month, and the
+successful load starts the rebuild and publish (PokeAPI refresh, `dbt build`, copy to MotherDuck):
+
+![Dagster runs: new_smogon_files launches load_smogon_month for 2026-11, then rebuild_after_smogon_load launches build_and_publish](docs/dagster_runs.png)
+
 ### Hosting
 
 The hosted app runs on Streamlit Community Cloud and reads from **MotherDuck** (DuckDB in the
