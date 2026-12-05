@@ -85,14 +85,15 @@ def pokeapi_source(endpoints: list = ENDPOINTS):
     )
 
 
-if __name__ == "__main__":
+def run(endpoints: list[str] = ENDPOINTS):
     pipeline = dlt.pipeline(
         pipeline_name="pokeapi",
         destination=dlt.destinations.duckdb(os.environ.get("DOWSING_DB_PATH", "dowsing_machine.duckdb")),
         dataset_name="pokeapi_raw",
         progress="log",
     )
+    return pipeline.run(pokeapi_source(endpoints))
 
-    endpoints = sys.argv[1:] or ENDPOINTS
-    load_info = pipeline.run(pokeapi_source(endpoints))
-    print(load_info)
+
+if __name__ == "__main__":
+    print(run(sys.argv[1:] or ENDPOINTS))

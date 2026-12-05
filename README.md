@@ -115,7 +115,7 @@ range.
 graph LR
     subgraph EL["Extract & Load (dlt)"]
         A[PokeAPI REST] -->|load_pokeapi.py<br/>full refresh| R1[(pokeapi_raw)]
-        B[Smogon chaos JSON] -->|load_smogon.py<br/>incremental by file| R2[(smogon_raw)]
+        B[Smogon chaos JSON] -->|load_smogon.py<br/>incremental by file,<br/>monthly partitions| R2[(smogon_raw)]
     end
 
     subgraph T["Transform (dbt)"]
@@ -133,6 +133,25 @@ graph LR
 Everything lives in one DuckDB file. The raw schemas are left exactly as the sources deliver
 them, and all cleanup happens in dbt, so any transformation can be changed and rebuilt without
 reloading data.
+
+### Orchestration
+
+[Dagster](https://dagster.io) (open source, run locally) ties the steps together. Every raw table,
+dbt model and the MotherDuck copy is an *asset* in one lineage graph, and Smogon's raw tables are
+**partitioned by month**, so Dagster shows which months are loaded and a backfill is a range of
+partitions.
+
+1. A sensor checks Smogon every 6 hours for files in the latest month that aren't loaded yet, and
+   loads that month's partition.
+2. When a Smogon load succeeds, a second sensor starts `build_and_publish`: refresh PokeAPI (new
+   regulations bring new Pokémon and Megas), `dbt build`, then copy the presentation tables to
+   MotherDuck.
+3. If a dbt test fails (typically a new Smogon name the alias seed doesn't cover), the run stops
+   before publishing, so the hosted app keeps last month's data. Add the alias, re-run from the
+   failed step.
+
+The load also flags Gen 9 tier- or VGC-looking formats that are new this month and that the
+loader's format regexes don't match, so a new tier or a renamed format isn't skipped silently.
 
 ### Hosting
 
@@ -199,6 +218,13 @@ one Pokémon skips every block that can't contain it: about 5× faster than the 
 order (8 ms vs 40 ms on the 19M-row moves table). Similar rows next to each other also compress
 better: the seven tables went from 877 MB to 718 MB as Parquet, which matters for hosting.
 
+**Dagster wraps the scripts instead of replacing them.** The loaders, `dbt build` and the publish
+script still run on their own (CI uses them directly); Dagster only calls them as functions.
+Dagster over Airflow or cron because it models *data* rather than tasks: monthly partitions match
+how Smogon publishes, and dagster-dbt turns every dbt model and test into an asset and check
+without listing them twice. The raw assets take their table lists from dbt's source definitions,
+so the two can't drift apart. Runs are limited to one at a time, since DuckDB allows one writer.
+
 **Counters are ranked by Smogon's score, not their rate.** A counter's KO-or-switch rate from 20
 matchups is noise. Smogon ranks by `rate − 4 × std dev`, and the app picks which counters to chart
 by that score averaged over the selected months, so one lucky month doesn't put Golduck above Great
@@ -206,7 +232,7 @@ Tusk as a Dragonite counter. The chart still plots the rate, which is easier to 
 
 ## Testing
 
-125 dbt tests, run on every `dbt build`, and in CI on every push and pull request
+146 dbt tests, run on every `dbt build`, and in CI on every push and pull request
 ([workflow](.github/workflows/dbt-build.yml)). CI loads PokeAPI (cached weekly, to go easy on a
 free API) plus two months of gen9ou into a fresh DuckDB file, then runs the full `dbt build`.
 The two months are February and March 2026, on either side of Smogon's checks-and-counters
@@ -289,6 +315,17 @@ export MOTHERDUCK_TOKEN=...                     # PowerShell: $env:MOTHERDUCK_TO
 python publish_motherduck.py
 ```
 
+To run all of it with Dagster instead (UI at http://localhost:3000; leave it running and the
+sensors load each new Smogon month, rebuild and publish on their own):
+
+```bash
+pip install -r requirements-orchestration.txt
+python -m orchestration                         # MOTHERDUCK_TOKEN=... in a .env file for publishing
+```
+
+To load or reload months by hand, open the `load_smogon_month` job and pick partitions; a
+successful load triggers the rebuild. Run history is kept in `.dagster/`.
+
 DuckDB allows one writer at a time, so close other connections before loading or running dbt.
 To browse the data, open the database read-only, for example with DuckDB's UI from an
 interactive Python session (the UI stops when the session ends):
@@ -319,7 +356,8 @@ are on the roadmap.
 - [x] Load PokeAPI and Smogon with dlt; model with dbt (staging → intermediate → marts → presentation)
 - [x] Version control, pinned dependencies, Python 3.12
 - [x] CI running `dbt build` on a small data sample on every push and pull request
-- [ ] Scheduled monthly loads (GitHub Actions)
+- [x] Orchestration with Dagster: monthly partitions, a sensor for new Smogon months, rebuild and publish
+- [ ] Run the orchestration unattended (a scheduled machine or GitHub Actions)
 - [x] Local Streamlit app: pick any Pokémon, format, cutoff and date range
 - [x] Hosted app: Streamlit Community Cloud, reading the presentation tables from MotherDuck
 - [ ] Sleeper detection, backtested: high viability + low usage, rising teammate co-occurrence, set shifts → did usage rise later?

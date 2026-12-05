@@ -1,0 +1,11 @@
+# Dagster instance settings (DAGSTER_HOME=.dagster, set by `python -m orchestration`).
+# Run history, logs and partition status are stored next to this file (gitignored).
+
+concurrency:
+  runs:
+    # DuckDB allows one writer at a time: every run writes the same warehouse, so run one
+    # at a time and queue the rest.
+    max_concurrent_runs: 1
+
+telemetry:
+  enabled: false

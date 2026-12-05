@@ -19,8 +19,6 @@ import time
 
 import duckdb
 
-SOURCE = os.environ.get("DOWSING_DB_PATH", "dowsing_machine.duckdb")
-
 # The rpt tables are stored sorted so DuckDB's zone maps can skip row groups (see the dbt
 # models); keep the same order in the copy, or app queries get ~5x slower.
 SORT = "format, cutoff, smogon_pokemon, month"
@@ -29,23 +27,26 @@ SORT = "format, cutoff, smogon_pokemon, month"
 SORTS = {"rpt_format_usage_monthly": "format, cutoff, month, usage_rank"}
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--target", default="md:dowsing_machine")
-    args = parser.parse_args()
+DEFAULT_TARGET = "md:dowsing_machine"
 
-    if args.target.startswith("md:"):
+
+def publish(target: str = DEFAULT_TARGET, source: str | None = None) -> dict[str, int]:
+    """Copy every presentation table from source (default: the warehouse) to target.
+
+    Returns rows per table."""
+    source = source or os.environ.get("DOWSING_DB_PATH", "dowsing_machine.duckdb")
+    if target.startswith("md:"):
         if not os.environ.get("MOTHERDUCK_TOKEN"):
-            raise SystemExit("Set MOTHERDUCK_TOKEN first (see the docstring).")
-        db_name = args.target.removeprefix("md:")
+            raise RuntimeError("Set MOTHERDUCK_TOKEN first (see the docstring).")
+        db_name = target.removeprefix("md:")
         # Connect to the account first, so the database can be created on the first run.
         con = duckdb.connect("md:")
         con.execute(f'create database if not exists "{db_name}"')
         con.execute(f'use "{db_name}"')
     else:
-        con = duckdb.connect(args.target)
+        con = duckdb.connect(target)
 
-    con.execute(f"attach '{SOURCE}' as source (read_only)")
+    con.execute(f"attach '{source}' as source (read_only)")
     tables = [
         row[0] for row in con.execute(
             "select table_name from duckdb_tables() "
@@ -53,9 +54,10 @@ def main() -> None:
         ).fetchall()
     ]
     if not tables:
-        raise SystemExit(f"No presentation tables in {SOURCE}: run dbt build first.")
+        raise RuntimeError(f"No presentation tables in {source}: run dbt build first.")
 
     con.execute("create schema if not exists presentation")
+    row_counts = {}
     for table in tables:
         start = time.perf_counter()
         order = f" order by {SORTS.get(table, SORT)}" if table in SORTS or table.startswith("rpt_pokemon_") else ""
@@ -63,11 +65,23 @@ def main() -> None:
             f"create or replace table presentation.{table} as "
             f"select * from source.presentation.{table}{order}"
         )
-        rows = con.execute(f"select count(*) from presentation.{table}").fetchone()[0]
-        print(f"{table}: {rows:,} rows in {time.perf_counter() - start:.0f} s", flush=True)
+        row_counts[table] = con.execute(f"select count(*) from presentation.{table}").fetchone()[0]
+        print(f"{table}: {row_counts[table]:,} rows in {time.perf_counter() - start:.0f} s", flush=True)
 
     con.execute("detach source")
-    print(f"Done: {len(tables)} tables in {args.target}")
+    con.close()
+    print(f"Done: {len(tables)} tables in {target}")
+    return row_counts
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--target", default=DEFAULT_TARGET)
+    args = parser.parse_args()
+    try:
+        publish(args.target)
+    except RuntimeError as error:
+        raise SystemExit(str(error))
 
 
 if __name__ == "__main__":

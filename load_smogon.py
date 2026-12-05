@@ -66,15 +66,32 @@ def list_months(start: str, end: Optional[str]) -> list[str]:
     return [m for m in months if m >= start and (end is None or m <= end)]
 
 
-def list_chaos_files(month: str, format_patterns: list[str]) -> list[dict]:
+def list_all_chaos_files(month: str) -> list[dict]:
+    """Every chaos file Smogon has for a month, in any format (empty if the month doesn't exist)."""
     url = f"{STATS_URL}{month}/chaos/"
-    html = requests.get(url).text
-    patterns = [re.compile(p) for p in format_patterns]
+    try:
+        html = requests.get(url).text
+    except requests.HTTPError as error:
+        if error.response is not None and error.response.status_code == 404:
+            return []
+        raise
     return [
         {"month": month, "format": fmt, "cutoff": int(cutoff), "url": f"{url}{fmt}-{cutoff}.json"}
         for fmt, cutoff in FILE_LINK.findall(html)
-        if any(p.fullmatch(fmt) for p in patterns)
     ]
+
+
+def matches(fmt: str, format_patterns: list[str]) -> bool:
+    return any(re.fullmatch(p, fmt) for p in format_patterns)
+
+
+def list_chaos_files(month: str, format_patterns: list[str]) -> list[dict]:
+    return [f for f in list_all_chaos_files(month) if matches(f["format"], format_patterns)]
+
+
+def file_key(file: dict) -> str:
+    """How a file is remembered in dlt state, e.g. '2026-11/gen9ou-1695'."""
+    return f"{file['month']}/{file['format']}-{file['cutoff']}"
 
 
 @dlt.resource(name="chaos_files", selected=False)
@@ -85,7 +102,7 @@ def chaos_files(start_month: str, end_month: Optional[str], format_patterns: lis
 
     for month in list_months(start_month, end_month):
         for file in list_chaos_files(month, format_patterns):
-            key = f"{file['month']}/{file['format']}-{file['cutoff']}"
+            key = file_key(file)
             if key in loaded:
                 continue
             yield file
@@ -220,6 +237,51 @@ def smogon_source(start_month: str = START_MONTH, end_month: Optional[str] = Non
     return chaos_files(start_month, end_month, formats or FORMATS) | chaos_stats
 
 
+def make_pipeline() -> dlt.Pipeline:
+    return dlt.pipeline(
+        pipeline_name="smogon",
+        destination=dlt.destinations.duckdb(os.environ.get("DOWSING_DB_PATH", "dowsing_machine.duckdb")),
+        dataset_name="smogon_raw",
+        progress="log",
+    )
+
+
+def run(start: str = START_MONTH, end: Optional[str] = None, formats: Optional[list[str]] = None):
+    """Load every matching file from start to end (inclusive) that isn't loaded yet."""
+    return make_pipeline().run(smogon_source(start, end, formats))
+
+
+def loaded_files() -> set[str]:
+    """Keys of the files already loaded, from the pipeline's local dlt state (no database access)."""
+    state = make_pipeline().state
+    resource = state.get("sources", {}).get("smogon", {}).get("resources", {}).get("chaos_files", {})
+    return set(resource.get("loaded_files", []))
+
+
+def previous_month(month: str) -> str:
+    year, mon = map(int, month.split("-"))
+    return f"{year - 1}-12" if mon == 1 else f"{year}-{mon - 1:02d}"
+
+
+# Names that look like something FORMATS might want: a Gen 9 tier or VGC format.
+LOOKS_RELEVANT = r"gen9[a-z0-9]*(vgc[a-z0-9]*|ou|ubers|uu|ru|nu|pu|zu|lc)(?<!bo3)"
+
+
+def new_unmatched_formats(month: str, format_patterns: Optional[list[str]] = None) -> list[str]:
+    """Gen 9 tier/VGC-looking formats that first appear this month and that FORMATS doesn't load.
+
+    A new regulation, tier or renamed format would otherwise be skipped silently. Formats left
+    out on purpose (Doubles OU, Monotype, ...) exist every month, so comparing with the previous
+    month keeps them quiet, and LOOKS_RELEVANT ignores the monthly rotating Other Metagames.
+    """
+    patterns = format_patterns or FORMATS
+    this = {f["format"] for f in list_all_chaos_files(month)}
+    before = {f["format"] for f in list_all_chaos_files(previous_month(month))}
+    return sorted(
+        f for f in this - before if re.fullmatch(LOOKS_RELEVANT, f) and not matches(f, patterns)
+    )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--start", default=START_MONTH, help="first month, YYYY-MM")
@@ -230,11 +292,4 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    pipeline = dlt.pipeline(
-        pipeline_name="smogon",
-        destination=dlt.destinations.duckdb(os.environ.get("DOWSING_DB_PATH", "dowsing_machine.duckdb")),
-        dataset_name="smogon_raw",
-        progress="log",
-    )
-    load_info = pipeline.run(smogon_source(args.start, args.end, args.formats))
-    print(load_info)
+    print(run(args.start, args.end, args.formats))
