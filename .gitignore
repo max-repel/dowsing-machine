@@ -22,3 +22,7 @@ venv/
 
 # CI / local test warehouse (see .github/workflows/dbt-build.yml)
 ci/
+
+# Dagster run history and logs (only the instance settings are versioned)
+.dagster/*
+!.dagster/dagster.yaml
