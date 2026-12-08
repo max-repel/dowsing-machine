@@ -18,7 +18,7 @@ answers questions like:
 | **Sources** | PokeAPI (REST, 12 endpoints) · Smogon chaos JSON (monthly) |
 | **Coverage** | Gen 9, Nov 2022 – Nov 2026 (49 months), 25 formats (OU, Ubers, UU, RU, NU, PU, ZU, LC, VGC regulations incl. Pokémon Champions), all rating cutoffs |
 | **Scale** | 107M raw teammate rows · 19.4M move rows · 1,351 Pokémon forms |
-| **Stack** | Python · dlt · DuckDB · dbt-core · Apache Arrow · Streamlit · MotherDuck |
+| **Stack** | Python · dlt · DuckDB · dbt-core · Apache Arrow · Dagster · Streamlit · MotherDuck · scikit-learn |
 | **Models / tests** | 52 dbt models · 146 data tests |
 
 [![The Streamlit app: Dragonite's moves in Gen 9 OU, one small chart per move](docs/app.png)](https://dowsing-mchn.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=dragonite&show=moves)
@@ -108,6 +108,24 @@ plots the KO-or-switch rate; the four shown are the counters with the best avera
 range.
 
 [![Dragonite's checks and counters over time](docs/app_counters.png)](https://dowsing-mchn.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=dragonite&show=checks&top=4)
+
+## Research: can you spot a sleeper?
+
+A [backtest](analysis/sleepers/sleepers.ipynb) on the warehouse's marts asks whether the monthly
+stats could have called breakouts ahead of time: a Pokémon on under 2% of teams in a singles tier
+that is on at least 4.52% three months later (425 of 63,224 cases since 2022). Each month from
+January 2025, a model trained only on outcomes already known picks 3 candidates per tier, and its
+picks are scored against simple rules.
+
+- **Most breakouts are comebacks:** 73% are Pokémon that had been widely used in that tier before.
+- **Top players are early, but barely.** True first-time sleepers show up at the top rating cutoff
+  about one month before the rest of the ladder, too short a lead for monthly data to act on.
+- **The model beats random picks 6× but the simplest rule only slightly:** 7.1% of its picks broke
+  out, against 4.8% for "the candidates closest to the line" and 1.2% at random. For true sleepers
+  it doesn't beat that rule at all.
+
+The notebook reads the marts read-only (`analysis/sleepers/features.sql` builds every signal) and
+regenerates its own numbers, so rerunning it after a new month updates the article.
 
 ## Architecture
 
@@ -373,6 +391,7 @@ are on the roadmap.
 - [ ] Run the orchestration unattended (a scheduled machine or GitHub Actions)
 - [x] Local Streamlit app: pick any Pokémon, format, cutoff and date range
 - [x] Hosted app: Streamlit Community Cloud, reading the presentation tables from MotherDuck
-- [ ] Sleeper detection, backtested: high viability + low usage, rising teammate co-occurrence, set shifts → did usage rise later?
+- [x] Sleeper detection, backtested against simple rules ([notebook](analysis/sleepers/sleepers.ipynb))
+- [ ] More sleeper signals: rising teammate co-occurrence, set changes
 - [ ] Usage forecasting that beats naive baselines and handles tier/ban changes
 - [ ] Backfill Gen 8 (from Nov 2019) for more training data

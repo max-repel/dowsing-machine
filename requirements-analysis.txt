@@ -1,0 +1,10 @@
+# The research notebooks in analysis/ (run and render them locally).
+# Kept out of requirements.txt so CI and the hosted Streamlit app don't install them.
+-r requirements.txt
+scikit-learn==1.9.1
+nbconvert==7.17.2
+nbformat==5.11.1
+nbclient==0.11.0
+ipykernel==7.4.0
+# Renders Altair charts as static SVG, so they show up on GitHub and without JavaScript.
+vl-convert-python==1.9.0.post1
