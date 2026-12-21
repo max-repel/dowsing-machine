@@ -1,6 +1,6 @@
 """Copy the app's tables (dbt's `presentation` schema) to MotherDuck, for the hosted app.
 
-The hosted app can't read the local 10 GB warehouse, and only needs the 8 small-ish
+The hosted app can't read the local 10 GB warehouse, and only needs the 11 small-ish
 `presentation` tables (~1 GB), so this copies just those. Idempotent: every table is
 `create or replace`d, so rerun it after each `dbt build` to refresh the hosted data.
 

@@ -40,6 +40,10 @@ vars:
   # rpt_pokemon_{teammates,checks_counters}_monthly keep every month of each pair that
   # ranked in the Pokémon's top N at least once. Must be >= the app's top-N slider (8).
   rpt_top_partners: 10
+  # rpt_pokemon_spreads_monthly keeps this many spreads per Pokémon and month (the app shows 4).
+  rpt_top_spreads: 5
+  # ...and ignores raw spreads on less than this share of the Pokémon's teams.
+  min_spread_share: 0.001
 
 seeds:
   dowsing_mchn:

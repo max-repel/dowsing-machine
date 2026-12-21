@@ -4,7 +4,7 @@
 base = "light"
 primaryColor = "#2370cd"
 backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f3f6fa"
+secondaryBackgroundColor = "#ffffff"
 textColor = "#1d2433"
 borderColor = "#e2e7ef"
 showWidgetBorder = true

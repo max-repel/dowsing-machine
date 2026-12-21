@@ -6,6 +6,8 @@ version: 2
 # tests/assert_rpt_rowcounts_match_facts.sql checks no fact rows are lost in the joins.
 # The teammates and checks/counters tables are deliberate subsets (pairs ever in the top N);
 # tests/assert_rpt_partners_keep_top_ranks.sql checks those instead.
+# rpt_pokemon_spreads_monthly (top spreads only) and rpt_type_matchups read staging, since no
+# mart holds full EV spreads or the type chart; each model says why.
 
 models:
   - name: rpt_pokemon
@@ -218,3 +220,51 @@ models:
       - name: counter_rank
         description: 1 = best, by smogon_score (ko_or_switch_rate - 4 * std_dev). Ties broken by Showdown ID.
         data_tests: [not_null]
+
+  - name: rpt_pokemon_spreads_monthly
+    description: >
+      The most common nature + EV spreads per Pokémon, month, format and cutoff: the top
+      var('rpt_top_spreads') of each, ignoring spreads under var('min_spread_share'). Stats with only leftover points (4 EVs or fewer, 2 Stat
+      Points in Champions formats) count as 0, which merges spreads that differ only in where
+      the leftovers went. The full spreads are in stg_smogon__spreads.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "month || '-' || format || '-' || cutoff || '-' || smogon_pokemon || '-' || spread_rank"
+    columns:
+      - name: nature_name
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_nature')
+                field: nature_name
+      - name: ev_atk
+        description: EVs in Attack (0-252), or Stat Points (0-32) in Champions formats. Same for every ev_ column.
+      - name: usage_share
+        description: Share of this Pokémon's teams using the spread. Adds up to less than 1 (top spreads only).
+        data_tests:
+          - not_null
+          - value_between:
+              arguments:
+                min_value: 0
+                max_value: 1.0001
+      - name: spread_rank
+        description: 1 = most used, so ranks are unique per Pokémon.
+        data_tests: [not_null]
+
+  - name: rpt_type_matchups
+    description: >
+      The full type chart: damage multiplier for every attacking type x defending type,
+      neutral pairs included. For a dual type, multiply the two defending rows.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "attacking_type || '-' || defending_type"
+    columns:
+      - name: damage_multiplier
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0.0, 0.5, 1.0, 2.0]
+                quote: false
