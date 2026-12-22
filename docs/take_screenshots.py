@@ -16,11 +16,11 @@ import websockets
 CHROME = os.environ.get("CHROME", r"C:\Program Files\Google\Chrome\Application\chrome.exe")
 PROFILE = tempfile.mkdtemp(prefix="dowsing-shots-")
 DOCS = os.path.dirname(os.path.abspath(__file__))
-B = "http://localhost:8501"
+B = os.environ.get("APP_URL", "http://localhost:8501")
 SCALE = 1.5
 PORT = 9333 + os.getpid() % 500  # so several runs, each with its own names, can go at once
 # True once Streamlit has finished running the script and the last card is on the page.
-READY = """!!document.querySelector('.st-key-card_table, .st-key-card_elsewhere')
+READY = """!!document.querySelector('.st-key-card_table, .st-key-card_elsewhere, .st-key-card_balance')
   && !document.querySelector('[data-testid=stStatusWidget]') && !document.querySelector('[data-stale=true]')"""
 
 
@@ -35,11 +35,15 @@ CAT = between(".st-key-card_history", ".st-key-card_history")
 HERO = between(".dm-brand", ".st-key-card_changes")
 OVERVIEW = between(".dm-brand", ".st-key-card_ranking")
 TEAMS = between(".st-key-card_elite", ".st-key-card_types")
+CREEP = between(".st-key-card_creep", ".st-key-card_creep")
+TEAM = between(".dm-brand", ".st-key-card_suggest")
 # name, path, JS returning [top, bottom] in page px
 SHOTS = [
     ("app", "/?format=gen9ou&cutoff=1695&pokemon=dragonite&show=moves", HERO),
     ("app_overview", "/format?format=gen9ou&cutoff=1695&month=2026-11", OVERVIEW),
     ("app_teams", "/format?format=gen9ou&cutoff=1695&month=2026-11", TEAMS),
+    ("app_creep", "/format?format=gen9ou&cutoff=1695&month=2026-11", CREEP),
+    ("app_team_builder", "/team?format=gen9ou&cutoff=1695&team=sudowoodo", TEAM),
     ("app_items", "/?format=gen9ou&cutoff=1695&pokemon=landorustherian&show=items", CAT),
     ("app_abilities", "/?format=gen9ou&cutoff=1695&pokemon=cinderace&show=abilities", CAT),
     ("app_tera", "/?format=gen9ou&cutoff=1695&pokemon=garchomp&show=tera", CAT),

@@ -27,6 +27,15 @@ models:
               arguments:
                 values: [normal, fire, water, grass, electric, ice, fighting, poison, ground,
                          flying, psychic, bug, rock, ghost, dragon, dark, steel, fairy]
+      - name: debut_generation
+        description: >
+          Generation this form first appeared in: a regional form counts as its region's
+          generation (Galarian Slowking is Gen 8), not its species'. Null for Megas.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+                quote: false
 
   - name: rpt_format_usage_monthly
     description: >
@@ -268,3 +277,41 @@ models:
               arguments:
                 values: [0.0, 0.5, 1.0, 2.0]
                 quote: false
+
+  - name: rpt_team_members
+    description: >
+      Every Pokémon a team builder can offer, per format and cutoff, for the latest month:
+      names, types, sprites, usage, and the roles its moves show. Pokémon too rare at a cutoff
+      (under var('min_team_evidence') weighted teams) use all players' numbers; data_cutoff says so.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "format || '-' || cutoff || '-' || smogon_pokemon"
+    columns:
+      - name: display_name
+        data_tests: [not_null]
+      - name: teams
+        description: Rating-weighted teams behind this row's numbers, at data_cutoff.
+        data_tests: [not_null]
+
+  - name: rpt_team_pairs
+    description: >
+      Each Pokémon against, and alongside, every one on at least var('min_team_candidate_usage')
+      of teams, for the latest month. Small samples are pulled toward neutral (see the model).
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "format || '-' || cutoff || '-' || smogon_pokemon || '-' || other_pokemon"
+    columns:
+      - name: teammate_lift
+        description: How many times more often the two share a team than usage alone predicts. 1 = no link.
+        data_tests: [not_null]
+      - name: matchup_edge
+        description: >
+          How much more often than usual this Pokémon KOs the other or forces it out, minus the
+          reverse. Positive = upper hand. Null = too few matchups at any rating to say.
+        data_tests:
+          - value_between:
+              arguments:
+                min_value: -1
+                max_value: 1

@@ -28,6 +28,8 @@ select
     p.special_defense,
     p.speed,
     p.base_stat_total,
+    p.is_fully_evolved,
+    {{ debut_generation('p.pokemon_name', 'p.generation_id') }} as debut_generation,
     p.sprite_url,                           -- small front sprite (PokeAPI sprites repo on GitHub)
     p.artwork_url                           -- official artwork
 from seen s

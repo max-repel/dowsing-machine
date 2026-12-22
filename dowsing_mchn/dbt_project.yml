@@ -44,6 +44,13 @@ vars:
   rpt_top_spreads: 5
   # ...and ignores raw spreads on less than this share of the Pokémon's teams.
   min_spread_share: 0.001
+  # Team builder (rpt_team_*). Below this many weighted teams, a Pokémon falls back to all players' data.
+  min_team_evidence: 100
+  # Threats and suggested partners must be on at least this share of teams.
+  min_team_candidate_usage: 0.01
+  # Imaginary neutral data added to each pair, so small samples can't look extreme.
+  team_prior_teams: 20
+  team_prior_matchups: 50
 
 seeds:
   dowsing_mchn:
