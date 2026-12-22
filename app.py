@@ -221,9 +221,17 @@ def generation_of(fmt: str) -> int:
     return int(re.match(r"gen(\d+)", fmt).group(1))
 
 
-def index_of(options, value, default: int) -> int:
+def start_at(key: str, options, *wanted) -> str:
+    """Give a widget its first value: the first of `wanted` that is a valid option. Returns the key.
+
+    The URL follows every choice, so it can't also be a widget's `index` or `default`: Streamlit would see
+    the changed default as a new widget and drop the next click. Instead, each widget has a fixed key and
+    reads the URL only when it first appears, or when its value stops being an option (a new format).
+    """
     options = list(options)
-    return options.index(value) if value in options else default
+    if st.session_state.get(key) not in options:
+        st.session_state[key] = next((w for w in wanted if w in options), options[0])
+    return key
 
 
 def badge_style(type_name: str) -> str:
@@ -450,7 +458,7 @@ def pick_format_and_cutoff(col_format, col_cutoff, only: list | None = None) -> 
         fmt = st.selectbox(
             "Format",
             fmts["format"],
-            index=index_of(fmts["format"], url.get("format") or prefs.get("format"), index_of(fmts["format"], "gen9ou", 0)),
+            key=start_at("format", fmts["format"], url.get("format") or prefs.get("format"), "gen9ou"),
             format_func=format_label,
         )
     cutoffs = [int(c) for c in fmts.loc[fmts["format"] == fmt, "cutoffs"].iloc[0]]
@@ -462,7 +470,7 @@ def pick_format_and_cutoff(col_format, col_cutoff, only: list | None = None) -> 
         cutoff = st.selectbox(
             "Rating cutoff",
             cutoffs,
-            index=index_of(cutoffs, wanted, max(len(cutoffs) - 2, 0)),
+            key=start_at("cutoff", cutoffs, wanted, cutoffs[max(len(cutoffs) - 2, 0)]),
             help=(
                 "Smogon weights each team by its player's rating. 0 counts every game equally "
                 f"(all players); {cutoffs[-1]} counts only the top of the ladder. Higher cutoffs "
@@ -935,11 +943,10 @@ def pokemon_page() -> None:
     fmt, cutoff = pick_format_and_cutoff(c1, c2)
     mons = pokemon_options(fmt, cutoff)
     with c3:
-        default_mon = "dragonite" if "dragonite" in set(mons["smogon_pokemon"]) else mons["smogon_pokemon"].iloc[0]
         mon = st.selectbox(
             "Pokémon",
             mons["smogon_pokemon"],
-            index=index_of(mons["smogon_pokemon"], url.get("pokemon"), index_of(mons["smogon_pokemon"], default_mon, 0)),
+            key=start_at("pokemon", mons["smogon_pokemon"], url.get("pokemon"), "dragonite"),
             format_func=dict(zip(mons["smogon_pokemon"], mons["label"])).get,
             help="Sorted by peak usage in this format. Type to search.",
         )
@@ -977,7 +984,7 @@ def pokemon_page() -> None:
         # Terastallization only exists in Gen 9. (Champions keeps the tab, with a note saying why it's empty.)
         shown = [c for c in CATEGORIES if c != "Tera types" or generation_of(fmt) == 9]
         category = st.segmented_control(
-            "Show", shown, default=shown[index_of([SHOW_SLUGS[c] for c in shown], url.get("show"), 0)],
+            "Show", shown, key=start_at("show", shown, *[c for c in shown if SHOW_SLUGS[c] == url.get("show")]),
             required=True, label_visibility="collapsed",
         )
         months = months_for(fmt, cutoff)
@@ -990,9 +997,9 @@ def pokemon_page() -> None:
             else:
                 start = end = months[0]
         with c6:
+            wanted_top = int(url["top"]) if url.get("top", "").isdigit() else None
             top_n = st.slider(
-                "Top N", 1, len(PALETTE),
-                int(url["top"]) if url.get("top", "").isdigit() and 1 <= int(url["top"]) <= len(PALETTE) else len(PALETTE),
+                "Top N", 1, len(PALETTE), key=start_at("top", range(1, len(PALETTE) + 1), wanted_top, len(PALETTE)),
                 help=(
                     "Shows the N with the highest peak share in the range, so something big for only a few months "
                     "still shows up. Checks and counters: the N with the best average score over the range."
@@ -1136,7 +1143,8 @@ def history_section(mon_label: str, category: str, fmt: str, cutoff: int, mon: s
         over_time, snapshot, table_tab = st.tabs(["Over time", "First vs last month", "Table"])
         with over_time:
             view = st.segmented_control(
-                "View", ["Separate", "Combined"], default="Combined" if url.get("view") == "combined" else "Separate",
+                "View", ["Separate", "Combined"],
+                key=start_at("view", ["Separate", "Combined"], "Combined" if url.get("view") == "combined" else "Separate"),
                 required=True, label_visibility="collapsed",
             )
             if view == "Combined":
@@ -1300,7 +1308,7 @@ def overview_page() -> None:
     wanted = pd.Timestamp(url["month"]) if re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", url.get("month", "")) else None
     with c3:
         month = st.selectbox(
-            "Month", months[::-1], index=index_of(months[::-1], wanted, 0), format_func=lambda m: m.strftime("%B %Y")
+            "Month", months[::-1], key=start_at("month", months[::-1], wanted), format_func=lambda m: m.strftime("%B %Y")
         )
     st.query_params.from_dict({"format": fmt, "cutoff": str(cutoff), "month": f"{month:%Y-%m}"})
 
@@ -1602,4 +1610,11 @@ if not DB_PATH.startswith("md:") and not os.path.exists(DB_PATH):
 POKEMON_PAGE = st.Page(pokemon_page, title="Pokémon", icon=":material/search:", default=True)
 OVERVIEW_PAGE = st.Page(overview_page, title="Format overview", icon=":material/leaderboard:", url_path="format")
 TEAM_PAGE = st.Page(team_page, title="Team builder", icon=":material/groups:", url_path="team")
-st.navigation([POKEMON_PAGE, OVERVIEW_PAGE, TEAM_PAGE], position="top").run()
+page = st.navigation([POKEMON_PAGE, OVERVIEW_PAGE, TEAM_PAGE], position="top")
+# On a new page, forget the last page's widgets, so start_at() reads the URL (or the last format and cutoff)
+# again. Streamlit would otherwise reset the ones both pages share to their first option.
+if st.session_state.get("page") != page.title:
+    st.session_state["page"] = page.title
+    for key in ("format", "cutoff", "pokemon", "show", "top", "view", "month"):
+        st.session_state.pop(key, None)
+page.run()
