@@ -19,6 +19,8 @@ import duckdb
 import pandas as pd
 import streamlit as st
 
+import team_builder as tb
+
 DB_PATH = os.environ.get("DOWSING_DB_PATH", "dowsing_machine.duckdb")
 
 # One entry per presentation table. Every rpt table has the same shape: a month x format
@@ -145,6 +147,16 @@ a.dm-link:hover .dm-nm {text-decoration: underline}
 .dm-duo .pair {display: flex}
 .dm-elite {grid-template-columns: 36px 1.1fr 1.2fr 122px}
 .dm-type {grid-template-columns: 76px 1fr 40px 58px; min-height: 30px}
+.dm-team {display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px}
+.dm-mem {border: 1px solid #e2e7ef; border-radius: 12px; padding: 10px; text-align: center; min-height: 168px}
+.dm-mem img {width: 92px; height: 92px; object-fit: contain}
+.dm-mem.empty {border-style: dashed; background: #fff; display: flex; align-items: center; justify-content: center; color: #8a93a3; font-size: .84rem}
+.dm-sug {display: grid; grid-template-columns: 64px minmax(0, 1fr) 210px; gap: 16px; align-items: center}
+.dm-sug img {width: 64px; height: 64px; object-fit: contain}
+.dm-sug ul {margin: 4px 0 0; padding-left: 1.1rem; font-size: .86rem; color: #5b6577}
+.dm-part {display: grid; grid-template-columns: 66px 1fr; gap: 8px; align-items: center; font-size: .76rem; color: #5b6577; height: 19px}
+.dm-hole {grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1.3fr)}
+.dm-gen {grid-template-columns: 54px 1fr 48px 60px 50px; min-height: 32px}
 .dm-speeds {columns: 2; column-gap: 28px}
 .dm-speed {grid-template-columns: 34px 1fr; min-height: 38px; break-inside: avoid}
 .dm-dumb {position: relative; height: 12px}
@@ -164,6 +176,7 @@ a.dm-link:hover .dm-nm {text-decoration: underline}
   .dm-hero .art {width: 140px; height: 140px} .dm-pod img {width: 80px; height: 80px}
   .dm-rank {grid-template-columns: 22px 34px 1fr 50px 46px} .dm-rank .wide, .dm-move .wide, .dm-partner .wide {display: none}
   .dm-move {grid-template-columns: 1fr 74px 48px 72px} .dm-partner {grid-template-columns: 36px 1fr 44px 112px} .dm-speeds {columns: 1}
+  .dm-team {grid-template-columns: repeat(3, 1fr)} .dm-sug {grid-template-columns: 48px 1fr} .dm-sug .parts {display: none} .dm-sug img {width: 48px; height: 48px}
   .dm-elite {grid-template-columns: 36px 1fr 122px} .dm-elite .dm-dumb {display: none}
 }
 </style>
@@ -401,10 +414,12 @@ def masthead(tagline: str) -> None:
     st.html(f'<div class="dm-brand">Dowsing Machine</div><div class="dm-tagline">{tagline}</div>')
 
 
-def pick_format_and_cutoff(col_format, col_cutoff) -> tuple[str, int]:
+def pick_format_and_cutoff(col_format, col_cutoff, only: list | None = None) -> tuple[str, int]:
     """Format and rating cutoff dropdowns. The URL wins; otherwise the last choice made
-    on either page, so switching pages keeps the format."""
+    on either page, so switching pages keeps the format. `only` limits the list (the team builder's formats)."""
     fmts = formats()
+    if only is not None:
+        fmts = fmts[fmts["format"].isin(only)].reset_index(drop=True)
     url, prefs = st.query_params, st.session_state.setdefault("prefs", {})
     with col_format:
         fmt = st.selectbox(
@@ -713,6 +728,41 @@ def base_speeds(mons: tuple) -> dict:
     return dict(zip(df["smogon_pokemon"], df["speed"]))
 
 
+@st.cache_data
+def generation_share(fmt: str, cutoff: int) -> pd.DataFrame:
+    """Per month and generation: the share of team slots its Pokémon fill, and their share of
+    the pool (fully evolved Pokémon anyone used in the format that month, at any rating)."""
+    return query(
+        """
+        select u.month, p.debut_generation as gen,
+               coalesce(sum(u.usage_rate) filter (where u.cutoff = ?), 0) as slots,
+               count(*) filter (where u.cutoff = 0 and p.is_fully_evolved) as pool
+        from presentation.rpt_format_usage_monthly u join presentation.rpt_pokemon p using (smogon_pokemon)
+        where u.format = ? and u.cutoff in (0, ?) and p.debut_generation is not null
+        group by u.month, p.debut_generation
+        order by u.month, gen
+        """,
+        [cutoff, fmt, cutoff],
+    )
+
+
+@st.cache_data
+def team_formats() -> list:
+    """Singles formats with current data. Not VGC: you bring 4 of 6 there, and Smogon has
+    little or no matchup data for it."""
+    df = query("select distinct format from presentation.rpt_team_members", [])
+    return [f for f in df["format"] if "vgc" not in f]
+
+
+@st.cache_data
+def team_data(fmt: str, cutoff: int) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    members = query("select * from presentation.rpt_team_members where format = ? and cutoff = ? order by usage_rate desc, teams desc", [fmt, cutoff])
+    members["display_name"] = members["display_name"].map(pretty)
+    pairs = query("select smogon_pokemon, other_pokemon, teammate_lift, matchup_edge from presentation.rpt_team_pairs where format = ? and cutoff = ?", [fmt, cutoff])
+    chart = query("select * from presentation.rpt_type_matchups", []).pivot(index="attacking_type", columns="defending_type", values="damage_multiplier")
+    return members.set_index("smogon_pokemon"), pairs, chart
+
+
 # --- Pokémon page ---------------------------------------------------------------------
 
 SHOW_SLUGS = {name: name.split()[0].lower() for name in CATEGORIES}  # "Tera types" -> "tera"
@@ -737,11 +787,15 @@ def hero(info: dict, label: str, fmt: str, cutoff: int, latest, change, places, 
         f'<div style="display:grid;grid-template-columns:78px 1fr;margin-top:3px"><span style="font-size:.8rem;color:{MUTED}">{k}</span><div>{v}</div></div>'
         for k, v in rows if v
     )
+    # Regional forms count as the generation that added them; Megas came in several waves, so no number.
+    debut = info.get("debut_generation")
+    debut = f"Introduced in Gen {int(debut)}" if pd.notna(debut) else "Mega Evolution" if "-mega" in str(info.get("display_name")) else ""
     art = f'<img class="art" src="{esc(info["artwork_url"])}" alt="">' if info.get("artwork_url") else "<div></div>"
     return (
         f'<div class="dm-hero" style="{tint(types)}">{art}<div>'
         f'<div class="dm-eyebrow">{format_label(fmt)} · {cutoff_words(cutoff)} · {latest["month"]:%b %Y}</div>'
         f'<div class="dm-name">{esc(label)}</div>{type_badges(types)}'
+        f'{f"""<span class="dm-badge" style="background:rgba(29,36,51,.08);color:{INK}">{debut}</span>""" if debut else ""}'
         f'<div class="dm-kpis"><div class="dm-kpi"><span>On teams</span><b>{latest["usage_rate"]:.1%}</b>{change_text(change)} <span>vs last month</span></div>'
         f'<div class="dm-kpi"><span>Usage rank</span><b>#{int(latest["usage_rank"])}</b>{places_text(places)} <span>vs last month</span></div>'
         f'<div class="dm-kpi"><span>Peak</span><b>{peak["usage_rate"]:.1%}</b><span>{peak["month"]:%b %Y}</span></div></div></div>'
@@ -1172,6 +1226,39 @@ def mover_rows(df: pd.DataFrame, fmt: str, cutoff: int) -> str:
     )
 
 
+def power_creep_section(fmt: str, cutoff: int, month) -> None:
+    """Do newer Pokémon take more than their fair share of team slots?"""
+    df = generation_share(fmt, cutoff)
+    df["share"] = df["slots"] / df.groupby("month")["slots"].transform("sum")
+    df["fair"] = df["pool"] / df.groupby("month")["pool"].transform("sum")
+    now = df[df["month"] == month]
+    if now.empty or now["slots"].sum() == 0:
+        return
+    newest = int(df["gen"].max())
+    with st.container(border=True, key="card_creep"):
+        st.html(heading("Power creep", "Share of team slots by the generation each Pokémon debuted in, against that generation's share of the Pokémon people use here. "
+                        "×2 means twice its fair share. Regional forms count as the generation that added them."))
+        left, right = st.columns([1, 1.1], gap="large")
+        with left:
+            top = now["share"].max()
+            head = '<div class="dm-row dm-gen dm-flat" style="font-size:.76rem"><span></span><span></span><span class="dm-r">Slots</span><span class="dm-r">Pokémon</span><span class="dm-r">Index</span></div>'
+            st.html(head + "".join(
+                f'<div class="dm-row dm-gen"><b>Gen {int(r.gen)}</b>{bar(r.share, top, BLUE if r.gen == newest else "#8a93a3")}<b class="dm-r dm-num">{r.share:.0%}</b>'
+                f'<span class="dm-r dm-num dm-flat">{r.fair:.0%}</span><b class="dm-r dm-num">{f"×{r.share / r.fair:.1f}" if r.fair else "–"}</b></div>'
+                for r in now.itertuples()
+            ))
+        with right:
+            line = df[(df["gen"] == newest) & (df["month"] <= month)]
+            st.html(f'<div class="dm-eyebrow">Gen {newest} over time: slots (blue) against fair share (grey)</div>')
+            base = alt.Chart(line).encode(x=X_MONTH, tooltip=[
+                alt.Tooltip("month:T", title="Month", format="%b %Y"), alt.Tooltip("share:Q", title="Team slots", format=".0%"), alt.Tooltip("fair:Q", title="Fair share", format=".0%")])
+            y = alt.Y("share:Q", title=None, axis=alt.Axis(format="%", tickCount=4), scale=alt.Scale(domainMin=0))
+            st.altair_chart((
+                base.mark_line(color="#8a93a3", strokeDash=[4, 4]).encode(y=alt.Y("fair:Q", title=None))
+                + base.mark_line(color=BLUE, strokeWidth=2.5).encode(y=y) + base.mark_point(color=BLUE, filled=True, size=30).encode(y=y)
+            ).properties(height=270), width="stretch")
+
+
 def overview_page() -> None:
     st.html(CSS)
     url = st.query_params
@@ -1313,6 +1400,9 @@ def overview_page() -> None:
             for speed, group in tiers.groupby("speed", sort=False)
         ) + "</div>")
 
+    if not fmt.startswith("gen9champions"):  # Megas have no single debut generation
+        power_creep_section(fmt, cutoff, month)
+
     # --- Everything, as a table; a click opens that Pokémon ---
     with st.container(border=True, key="card_table"):
         st.html(heading("Every Pokémon", "Sort by any column. Click a row to open that Pokémon's page."))
@@ -1346,6 +1436,129 @@ def overview_page() -> None:
             st.switch_page(POKEMON_PAGE, query_params={"format": fmt, "cutoff": str(cutoff), "pokemon": picked})
 
 
+# --- Team builder page ----------------------------------------------------------------
+
+def add_to_team(mon: str) -> None:
+    st.session_state["team"] = [*st.session_state.get("team", []), mon][: tb.TEAM_SIZE]
+
+
+def and_list(items: list) -> str:
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def suggestion_reasons(mon: str, team: list, members, lift, edge, problems, exposed, defence, fill, lacking) -> list[str]:
+    """Why this Pokémon, in words, from the same numbers the score uses."""
+    name = members["display_name"]
+    reasons = []
+    handles = [name[t] for t in problems if t != mon and edge.at[mon, t] >= 0.03][:3]
+    if handles:
+        reasons.append(f"Has the upper hand against {and_list(handles)}")
+    if mon in lift.index:
+        best = lift.loc[mon, team].astype(float)
+        if best.max() >= 1.2:
+            reasons.append(f"Paired with {name[best.idxmax()]} {best.max():.1f}× as often as popularity explains")
+    resists = [t.capitalize() for t in exposed if defence.at[mon, t] < 1][:4]
+    if resists:
+        reasons.append(f"Resists {and_list(resists)}")
+    brings = [r for r in lacking if fill.at[mon, r] >= tb.FILLED]
+    if brings:
+        reasons.append(f"Adds a missing role: {and_list([b.lower() if b != 'Stealth Rock' else b for b in brings])}")
+    shared = [t.capitalize() for t in exposed if defence.at[mon, t] > 1][:3]
+    if shared:
+        reasons.append(f"But also weak to {and_list(shared)}")
+    return reasons
+
+
+def team_page() -> None:
+    st.html(CSS)
+    url = st.query_params
+    title, c1, c2, c3 = st.columns([2.1, 1.3, 1.1, 1.5], vertical_alignment="bottom")
+    with title:
+        masthead("Start from a favorite, get a team around it")
+    fmt, cutoff = pick_format_and_cutoff(c1, c2, team_formats())
+    with c3:
+        rare = st.selectbox(
+            "Suggest", ["Proven picks", "Rarer picks too"],
+            help="Proven: on at least 3% of teams. Rarer: down to 1%.",
+        ) == "Rarer picks too"
+    members, pairs, chart = team_data(fmt, cutoff)
+
+    # The URL fills the first visit; after that the widget's own state wins. Names that don't
+    # exist in the chosen format are dropped, or the multiselect would refuse to draw.
+    if "team" not in st.session_state:
+        st.session_state["team"] = url.get("team", "dragonite").split(",")
+    seen, team = set(), []
+    for mon in st.session_state["team"]:
+        if mon in members.index and members.at[mon, "species_name"] not in seen:
+            seen.add(members.at[mon, "species_name"])
+            team.append(mon)
+    st.session_state["team"] = team[: tb.TEAM_SIZE]
+    team = st.multiselect("Your team", members.index, key="team", max_selections=tb.TEAM_SIZE,
+                          format_func=lambda m: members.at[m, "display_name"], placeholder="Pick your favorite Pokémon")
+    st.query_params.from_dict({"format": fmt, "cutoff": str(cutoff), "team": ",".join(team)})
+    if not team:
+        st.info("Pick one Pokémon to start: any one will do, even one nobody uses.")
+        return
+
+    st.html('<div class="dm-team">' + "".join(
+        mon_link(fmt, cutoff, m, f'<div class="dm-mem" style="{tint(tb.types_of(members.loc[m]))}"><img src="{esc(members.at[m, "artwork_url"])}" alt=""><span class="dm-nm">{esc(members.at[m, "display_name"])}</span>'
+                 + "".join(f'<span class="dm-badge s" style="{badge_style(t)};margin:4px 2px 0">{t.capitalize()}</span>' for t in tb.types_of(members.loc[m])) + "</div>")
+        for m in team
+    ) + '<div class="dm-mem empty">Open slot</div>' * (tb.TEAM_SIZE - len(team)) + "</div>")
+
+    thin = [m for m in team if members.at[m, "teams"] < 500]
+    borrowed = [m for m in team if members.at[m, "data_cutoff"] != cutoff and m not in thin]
+    names = members["display_name"]
+    if thin:
+        st.warning(f"Little data on {and_list([names[m] for m in thin])} in {format_label(fmt)}: suggestions lean mostly on types and roles.")
+    if borrowed:
+        st.caption(f"{and_list([names[m] for m in borrowed])}: too rare at the {cutoff} cutoff, so this uses games at all ratings.")
+
+    defence = tb.defence_table(members, chart)
+    edge, known = tb.edges(members, pairs, defence)
+    answers = tb.team_answers(team, edge, members["usage_rate"])
+    problems = answers[(answers["best"] < 0)].head(8)
+    balance = tb.type_balance(team, defence)
+    exposed = balance[balance["weak"] > balance["resist"]].sort_values(["weak", "resist"], ascending=[False, True]).index.tolist()
+    fill = tb.role_fill(members)
+    team_fill = fill.loc[team].max()
+    lacking = [r for r in tb.ROLES if team_fill[r] < tb.FILLED]
+
+    if len(team) < tb.TEAM_SIZE:
+        ranked = tb.suggest(team, members, pairs, chart, 0.01 if rare else 0.03).head(5)
+        lift = pairs[pairs["smogon_pokemon"].isin(team)].pivot(index="other_pokemon", columns="smogon_pokemon", values="teammate_lift")
+        with st.container(border=True, key="card_suggest"):
+            st.html(heading("Who should join", "The bars compare each one with every other candidate. It's a guide to what fits, not a prediction of wins."))
+            for mon, r in ranked.iterrows():
+                body, button = st.columns([7, 1], vertical_alignment="center")
+                reasons = suggestion_reasons(mon, team, members, lift, edge, problems.index, exposed, defence, fill, lacking)
+                parts = "".join(f'<div class="dm-part"><span>{k.capitalize()}</span>{bar(r[k], 1)}</div>' for k in tb.WEIGHTS)
+                body.html(
+                    f'<div class="dm-sug"><img src="{esc(members.at[mon, "sprite_url"])}" alt=""><div>{mon_link(fmt, cutoff, mon, f"""<b class="dm-nm">{esc(names[mon])}</b>""")}'
+                    f'<ul>{"".join(f"<li>{esc(x)}</li>" for x in reasons) or "<li>A solid all-round fit</li>"}</ul></div><div class="parts">{parts}</div></div>'
+                )
+                button.button("Add", key=f"add_{mon}", on_click=add_to_team, args=(mon,), width="stretch")
+
+    left, right = st.columns(2, gap="medium")
+    with left, st.container(border=True, key="card_holes", height="stretch"):
+        st.html(heading("Biggest holes", "Popular Pokémon that nobody on the team has the upper hand against, biggest problems first."))
+        st.html("".join(
+            f'<div class="dm-row dm-hole"><img src="{esc(members.at[t, "sprite_url"])}" alt="">{mon_link(fmt, cutoff, t, f"""<span class="dm-nm">{esc(names[t])}</span>""")}'
+            f'<span class="dm-r dm-flat">{f"best answer: {esc(names[r.answer])}" if len(team) > 1 else ""}{"" if known.at[r.answer, t] else " (from types)"}</span></div>'
+            for t, r in problems.head(6).iterrows()
+        ) or '<div class="dm-sub">None by this measure: someone on the team does well against each common Pokémon. They may still struggle to switch in safely.</div>')
+    with right, st.container(border=True, key="card_balance", height="stretch"):
+        st.html(heading("Types and roles", "Attacking types that hit more of the team than resist them, and jobs nobody does yet. Abilities like Levitate aren't counted."))
+        st.html("".join(
+            f'<div class="dm-row" style="grid-template-columns:90px 1fr"><span><span class="dm-badge s" style="{badge_style(t)}">{t.capitalize()}</span></span>'
+            f'<span class="dm-flat">{int(balance.at[t, "weak"])} weak, {int(balance.at[t, "resist"])} resist</span></div>' for t in exposed[:6]
+        ) or '<div class="dm-sub">No type hits more of the team than resists it.</div>')
+        st.html('<div class="dm-eyebrow" style="margin:12px 0 4px">Roles</div>' + "".join(
+            f'<div class="dm-row" style="grid-template-columns:22px 1fr;min-height:30px"><b class="{"dm-up" if r not in lacking else "dm-flat"}">{"✓" if r not in lacking else "–"}</b>'
+            f'<span>{r}{"" if r in lacking else f""" <span class="dm-flat">({esc(names[fill.loc[team, r].idxmax()])})</span>"""}</span></div>' for r in tb.ROLES
+        ))
+
+
 # --- App ------------------------------------------------------------------------------
 
 st.set_page_config(page_title="Dowsing Machine", page_icon=":material/insights:", layout="wide")
@@ -1357,4 +1570,5 @@ if not DB_PATH.startswith("md:") and not os.path.exists(DB_PATH):
 # The Pokémon page stays the default (at the root URL), so existing shared links still work.
 POKEMON_PAGE = st.Page(pokemon_page, title="Pokémon", icon=":material/search:", default=True)
 OVERVIEW_PAGE = st.Page(overview_page, title="Format overview", icon=":material/leaderboard:", url_path="format")
-st.navigation([POKEMON_PAGE, OVERVIEW_PAGE], position="top").run()
+TEAM_PAGE = st.Page(team_page, title="Team builder", icon=":material/groups:", url_path="team")
+st.navigation([POKEMON_PAGE, OVERVIEW_PAGE, TEAM_PAGE], position="top").run()

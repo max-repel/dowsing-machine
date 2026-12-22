@@ -19,13 +19,13 @@ answers questions like:
 | **Coverage** | Gen 9, Nov 2022 – Nov 2026 (49 months), 25 formats (OU, Ubers, UU, RU, NU, PU, ZU, LC, VGC regulations incl. Pokémon Champions), all rating cutoffs |
 | **Scale** | 107M raw teammate rows · 19.4M move rows · 1,351 Pokémon forms |
 | **Stack** | Python · dlt · DuckDB · dbt-core · Apache Arrow · Dagster · Streamlit · MotherDuck · scikit-learn |
-| **Models / tests** | 54 dbt models · 154 data tests |
+| **Models / tests** | 56 dbt models · 161 data tests |
 
 [![The Streamlit app: Dragonite's current set in Gen 9 OU and what changed over the past year](docs/app.png)](https://dowsing-mchn.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=dragonite&show=moves)
 
 *The app (`app.py`, [live here](https://dowsing-mchn.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=dragonite&show=moves)): pick a format, rating cutoff and Pokémon to see what it runs now, what changed over the past year,
 its best partners and biggest threats, and then the month-by-month history of every part of the set.
-A second page gives a whole format's month at a glance. Here, Dragonite's Tera Blast went from 29% of
+A second page gives a whole format's month at a glance, and a third builds a team around any Pokémon. Here, Dragonite's Tera Blast went from 29% of
 teams to none in a year (it disappears from Smogon's files in May 2026), and Tera Flying went with it.*
 
 ## Example: Dragonite in Gen 9 OU
@@ -70,6 +70,36 @@ often than their usage predicts (Ninetales and Walking Wake, 15 times as often: 
 teams carry, and the speed tiers.
 
 [![Team building in Gen 9 OU: strong players' picks, pairs that go together, types per team and speed tiers](docs/app_teams.png)](https://dowsing-mchn.streamlit.app/format?format=gen9ou&cutoff=1695&month=2026-11)
+
+**Power creep:** the page also asks whether newer Pokémon take more than their fair share. In November
+2026, Pokémon introduced in Gen 9 filled 47% of Gen 9 OU's team slots while making up 18% of the fully
+evolved Pokémon anyone used there: 2.7 times their share. In ZU, the lowest regular tier, it's the
+other way round (5% of slots, about half their share). Regional forms count as the generation that
+added them, so Galarian Slowking is Gen 8, not Gen 2.
+
+[![Power creep in Gen 9 OU: share of team slots by the generation each Pokémon was introduced in](docs/app_creep.png)](https://dowsing-mchn.streamlit.app/format?format=gen9ou&cutoff=1695&month=2026-11)
+
+## Team builder: start from a favorite
+
+Pick any Pokémon, even one nobody uses, and the **Team builder** page suggests who should join it and
+why, until the team has six. Each suggestion gets four scores:
+
+| Score | Question |
+|---|---|
+| **Coverage** | Does it have the upper hand against popular Pokémon the team has no answer to? |
+| **Synergy** | Do players already pair it with these Pokémon more than its popularity explains? |
+| **Types** | Does it resist the attacking types the team is weak to? |
+| **Roles** | Does it add something missing: Stealth Rock, hazard removal, pivoting, a physical or special attacker? |
+
+[![The Team builder page suggesting partners for Sudowoodo in Gen 9 OU](docs/app_team_builder.png)](https://dowsing-mchn.streamlit.app/team?format=gen9ou&cutoff=1695&team=sudowoodo)
+
+Early picks favor good partners and later ones favor filling gaps. With fixed weights, always taking the
+top suggestion could end in a team of six attackers. Sliding the weights raised the share of finished OU
+teams covering all five roles from 21% to 86% (29 starting Pokémon).
+
+It's a guide, not a win predictor: Smogon publishes no team results, so the weights are a judgment
+call. As a check, the scores without synergy were compared with who players really pair up, and they agreed only
+weakly (average rank correlation of 0.04 to 0.18, depending on the tier). It covers singles formats only.
 
 ## More from the app
 
@@ -193,7 +223,7 @@ successful load starts the rebuild and publish (PokeAPI refresh, `dbt build`, co
 ### Hosting
 
 The hosted app runs on Streamlit Community Cloud and reads from **MotherDuck** (DuckDB in the
-cloud), not the local 10 GB warehouse. It only needs the 11 `presentation` tables (~1 GB), so
+cloud), not the local 10 GB warehouse. It only needs the 13 `presentation` tables (~1 GB), so
 `publish_motherduck.py` copies just those, keeping their sort order so queries can still skip
 data. The app runs the same SQL either way: it connects to MotherDuck when `DOWSING_DB_PATH` is
 an `md:` address, with the token kept in Streamlit's secrets, and to the local file otherwise.
@@ -205,7 +235,7 @@ an `md:` address, with the token kept in Streamlit's secrets, and to the local f
 | `staging` | views | One model per raw table: rename, cast, light cleanup. Builds the cross-source join key with `to_showdown_id()` (lowercase alphanumerics). |
 | `intermediate` | tables | Resolves Smogon names to PokeAPI IDs for Pokémon, moves, items and abilities. Computes each Pokémon's total weight, the denominator for every share. |
 | `marts` | tables | Star schema. Dimensions: `dim_pokemon`, `dim_move`, `dim_item`, `dim_ability`, `dim_nature`, `dim_format`. Facts per month × format × rating cutoff: usage (with rank and month-over-month change), moves, items, abilities, Tera types, natures, teammates, checks & counters, battles per format. |
-| `presentation` | tables | Wide `rpt_pokemon_*_monthly` tables for the app (moves, items, abilities, Tera types, natures, teammates, checks & counters): names joined in, ranks precomputed, so every app query is a simple filter. `rpt_pokemon` holds each Pokémon's display name, types, base stats and sprite links for the header; `rpt_format_usage_monthly` every Pokémon's usage, rank and change per month, for the format overview. `rpt_pokemon_spreads_monthly` keeps each Pokémon's most common EV spreads and `rpt_type_matchups` the type chart. They never redefine a metric, only reshape what the layers below provide. |
+| `presentation` | tables | Wide `rpt_pokemon_*_monthly` tables for the app (moves, items, abilities, Tera types, natures, teammates, checks & counters): names joined in, ranks precomputed, so every app query is a simple filter. `rpt_pokemon` holds each Pokémon's display name, types, base stats and sprite links for the header; `rpt_format_usage_monthly` every Pokémon's usage, rank and change per month, for the format overview. `rpt_pokemon_spreads_monthly` keeps each Pokémon's most common EV spreads and `rpt_type_matchups` the type chart. `rpt_team_members` and `rpt_team_pairs` hold the latest month's roles, pairings and matchups for the team builder. They never redefine a metric, only reshape what the layers below provide. |
 
 ## Design decisions
 
@@ -256,6 +286,19 @@ showing. So the model first drops spreads on under 0.1% of a Pokémon's teams
 the top 5. It builds in a minute, leaves 2.4M rows, and on a 10M-row sample the shares came out 0.02
 points low on average (0.4 at worst) compared with the exact answer.
 
+**The team builder is precomputed pairs plus a small scoring function.** dbt builds one row per Pokémon
+× common Pokémon (1.2M rows, latest month only) with how often they're paired and who has the upper hand,
+so the app only adds up rows, and every score can be explained. Three problems with sparse data shaped it:
+
+- *Small samples look extreme.* Each pair gets some imaginary neutral data added (`var('team_prior_teams')`,
+  `var('team_prior_matchups')`), so a handful of shared teams can't pass for a strong synergy.
+- *Favorites can be rare.* Sudowoodo has no usable data at OU's 1695 cutoff, so it falls back to games at all
+  ratings, and the page says so.
+- *Most pairs outside OU never met often enough.* Those matchups are estimated from types, which track the
+  real ones moderately well where both exist (correlation 0.37 to 0.47).
+
+The scoring lives in `team_builder.py`, separate from the page, as plain functions on DataFrames.
+
 **Presentation tables are stored sorted by what the app filters on** (format, cutoff, Pokémon,
 month). DuckDB keeps the min and max of each column per block of rows (zone maps), so a query for
 one Pokémon skips every block that can't contain it: about 5× faster than the same table in random
@@ -276,7 +319,7 @@ Tusk as a Dragonite counter. The chart still plots the rate, which is easier to 
 
 ## Testing
 
-154 dbt tests, run on every `dbt build`, and in CI on every push and pull request
+161 dbt tests, run on every `dbt build`, and in CI on every push and pull request
 ([workflow](.github/workflows/dbt-build.yml)). CI loads PokeAPI (cached weekly, to go easy on a
 free API) plus two months of gen9ou into a fresh DuckDB file, then runs the full `dbt build`.
 The two months are February and March 2026, on either side of Smogon's checks-and-counters
@@ -349,7 +392,8 @@ first-vs-last-month bar chart of what changed in the range, or as a table. The P
 be compared across rating cutoffs (do strong players use it more than everyone else?). The
 **Format overview** page shows one month of a format: battles and diversity, the top 20 with
 one-year trend lines, risers and fallers, strong players' picks, pairs that go together, types per
-team, speed tiers, and a table of every Pokémon (click a row to open its page).
+team, speed tiers, power creep by generation, and a table of every Pokémon (click a row to open its
+page). The **Team builder** page suggests partners for one to five Pokémon.
 
 To refresh the hosted app's data after a `dbt build`, copy the presentation tables to
 MotherDuck (needs a MotherDuck token in the environment):
@@ -404,6 +448,7 @@ are on the roadmap.
 - [ ] Run the orchestration unattended (a scheduled machine or GitHub Actions)
 - [x] Local Streamlit app: pick any Pokémon, format, cutoff and date range
 - [x] Hosted app: Streamlit Community Cloud, reading the presentation tables from MotherDuck
+- [x] Team builder: suggest partners for any Pokémon, with reasons
 - [x] Sleeper detection, backtested against simple rules ([notebook](analysis/sleepers/sleepers.ipynb))
 - [ ] More sleeper signals: rising teammate co-occurrence, set changes
 - [ ] Usage forecasting that beats naive baselines and handles tier/ban changes
