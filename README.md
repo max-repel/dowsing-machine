@@ -8,7 +8,7 @@ into DuckDB with **dlt**, then models them with **dbt** into a tested star schem
 answers questions like:
 
 - How have Dragonite's moves and items changed in Gen 9 OU since 2022?
-- Which Pokémon are underused but perform well, and do they rise later?
+- When something new catches on, do top players use it first?
 - What do top-rated players use that the average player doesn't?
 
 **[Try the live app](https://dowsing-mchn.streamlit.app/)**: pick any Gen 9 format or Gen 3 OU, a rating cutoff and Pokémon. Every screenshot below links to its view in the app.
@@ -18,7 +18,7 @@ answers questions like:
 | **Sources** | PokeAPI (REST, 12 endpoints) · Smogon chaos JSON (monthly) |
 | **Coverage** | Gen 9, Nov 2022 – Nov 2026 (49 months), 25 formats (OU, Ubers, UU, RU, NU, PU, ZU, LC, VGC regulations incl. Pokémon Champions), all rating cutoffs. Plus Gen 3 OU since Mar 2015 (141 months), with the types, stats and type chart of its time |
 | **Scale** | 116M raw teammate rows · 22.4M move rows · 1,351 Pokémon forms |
-| **Stack** | Python · dlt · DuckDB · dbt-core · Apache Arrow · Dagster · Streamlit · MotherDuck · scikit-learn |
+| **Stack** | Python · dlt · DuckDB · dbt-core · Apache Arrow · Dagster · Streamlit · MotherDuck |
 | **Models / tests** | 59 dbt models · 168 data tests |
 
 [![The Streamlit app: Dragonite's current set in Gen 9 OU and what changed over the past year](docs/app.png)](https://dowsing-mchn.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=dragonite&show=moves)
@@ -51,8 +51,8 @@ often they're used changes a lot:
 
 Extreme Speed lost almost half its share in 2025 as players gave it up for Tera Blast coverage, then
 partly recovered. Item data shows the same kind of shifts: Heavy-Duty Boots fell from ~82% to ~55%,
-and Loaded Dice entered the top 3 in May 2024. Shifts like these are the signal the planned
-sleeper-detection work builds on.
+and Loaded Dice entered the top 3 in May 2024. The
+[research article](#research-do-top-players-set-the-meta) below looks at who makes shifts like these first.
 
 ## A format at a glance
 
@@ -145,23 +145,23 @@ range.
 
 [![Dragonite's checks and counters over time](docs/app_counters.png)](https://dowsing-mchn.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=dragonite&show=checks&top=4)
 
-## Research: can you spot a sleeper?
+## Research: do top players set the meta?
 
-A [backtest](analysis/sleepers/sleepers.ipynb) on the warehouse's marts asks whether the monthly
-stats could have called breakouts ahead of time: a Pokémon on under 2% of teams in a singles tier
-that is on at least 4.52% three months later (425 of 63,224 cases since 2022). Each month from
-January 2025, a model trained only on outcomes already known picks 3 candidates per tier, and its
-picks are scored against simple rules.
+Gen 3 OU is played with games from the early 2000s, yet what people use in it keeps changing. The
+[article](https://max-repel.github.io/dowsing-machine/docs/gen3/)
+([notebook](analysis/gen3/gen3.ipynb)) follows Registeel, which went from about 1% of top players'
+teams in 2024 to 25.6% in November 2026, then tests the usual explanation, that the best players find
+something new and everyone else copies it, on every big shift since 2015.
 
-- **Most breakouts are comebacks:** 73% are Pokémon that had been widely used in that tier before.
-- **Top players are early, but barely.** True first-time sleepers show up at the top rating cutoff
-  about one month before the rest of the ladder, too short a lead for monthly data to act on.
-- **The model beats random picks 6× but the simplest rule only slightly:** 7.1% of its picks broke
-  out, against 4.8% for "the candidates closest to the line" and 1.2% at random. For true sleepers
-  it doesn't beat that rule at all.
+- **Usually, no.** Across 19 big shifts, top players were ahead by a month or more in 6 and behind in 7.
+  On average they were 0.6 months behind (95% interval: 1.9 behind to 0.7 ahead).
+- **Registeel is an exception.** Its 2025 jump reached top players about 3 months before the whole
+  ladder, and before any rule change that year.
+- **The team changed, not the Pokémon.** Its moves stayed much the same, but it left teams with
+  Skarmory and Milotic for ones with Tyranitar, Swampert and Salamence.
 
-The notebook reads the marts read-only (`analysis/sleepers/features.sql` builds every signal) and
-regenerates its own numbers, so rerunning it after a new month updates the article.
+The method was checked on simulated data with known leads: a steady two-month lead doesn't fit the
+real result, but a lead of a month or less could go unseen.
 
 ## Architecture
 
@@ -449,7 +449,7 @@ first earlier format to come back; more are on the roadmap.
 - [x] Local Streamlit app: pick any Pokémon, format, cutoff and date range
 - [x] Hosted app: Streamlit Community Cloud, reading the presentation tables from MotherDuck
 - [x] Team builder: suggest partners for any Pokémon, with reasons
-- [x] Sleeper detection, backtested against simple rules ([notebook](analysis/sleepers/sleepers.ipynb))
-- [ ] More sleeper signals: rising teammate co-occurrence, set changes
+- [x] Do top players move first? Tested on eleven years of Gen 3 OU ([notebook](analysis/gen3/gen3.ipynb))
+- [ ] Follow Registeel's second jump: does the rest of the ladder catch up?
 - [ ] Usage forecasting that beats naive baselines and handles tier/ban changes
 - [ ] Backfill Gen 8 (from Nov 2019) for more training data

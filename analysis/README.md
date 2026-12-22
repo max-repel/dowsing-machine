@@ -1,21 +1,22 @@
 # Analysis
 
 Research on the warehouse's marts. Each folder is one article: a notebook that reads the dbt
-models read-only, plus the SQL it uses.
+models read-only, plus any SQL files it uses.
 
 | Article | Question | Read |
 |---|---|---|
-| [`sleepers/`](sleepers/) | Can you spot a sleeper before it breaks out? | [notebook](sleepers/sleepers.ipynb) · [HTML](../docs/sleepers/index.html) |
+| [`gen3/`](gen3/) | Do top players set the meta? | [notebook](gen3/gen3.ipynb) · [HTML](../docs/gen3/index.html) |
 
 ## Running a notebook
 
 ```bash
 pip install -r requirements-analysis.txt
-cd analysis/sleepers
-python -m nbconvert --to notebook --execute --inplace sleepers.ipynb          # rerun on the current warehouse
-python -m nbconvert --to html --no-input --output-dir ../../docs/sleepers --output index sleepers.ipynb   # the article page
+cd analysis/gen3
+python -m nbconvert --to notebook --execute --inplace gen3.ipynb          # rerun on the current warehouse
+python -m nbconvert --to html --no-input --output-dir ../../docs/gen3 --output index gen3.ipynb   # the article page
 ```
 
 The notebook reads `DOWSING_DB_PATH` (default: the warehouse in the repo root), read-only, so it
-can run while the app is open. Rerun it after a new month is loaded and every number in the text
-updates: the prose that quotes numbers is generated from the data.
+can run while the app is open. Most numbers in the text are generated from the data, but the article
+covers a fixed period (to November 2026): to extend it, change the dates in the notebook and reread the
+conclusions.
