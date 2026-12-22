@@ -95,6 +95,7 @@ STATS = {"hp": "HP", "attack": "Attack", "defense": "Defense", "special_attack":
 
 # A Pokémon below this usage rate appears on so few teams that its shares are noisy.
 LOW_USAGE = 0.01
+GEN3_ARTICLE = "https://max-repel.github.io/dowsing-machine/docs/gen3/"
 # Below this many battles in a month, a handful of players decide a format's numbers.
 FEW_BATTLES = 1000
 # Smogon's usual usage line for a tier: a 50% chance of meeting it at least once in 15 games.
@@ -129,6 +130,11 @@ a.dm-link:hover .dm-nm {text-decoration: underline}
 .dm-kpi b {display: block; font-size: 1.75rem; font-weight: 600; line-height: 1.25}
 .dm-kpi span {font-size: .8rem}
 .dm-kpi span:not([class]) {color: #5b6577}
+.dm-cuts {display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 14px; font-size: .8rem; color: #5b6577}
+.dm-cuts a.dm-link {padding: 3px 9px; border-radius: 999px; background: rgba(255,255,255,.65); color: #1d2433}
+.dm-cuts a.dm-link:hover {background: #fff}
+.dm-cuts a.dm-link.on {background: #1d2433; color: #fff}
+.dm-article {margin: 2px 0 6px; padding: 10px 16px; border-radius: 10px; background: #fff; border: 1px solid #e3e7ee; font-size: .88rem}
 .dm-stat {display: grid; grid-template-columns: 58px 32px 1fr; gap: 8px; align-items: center; font-size: .82rem; height: 25px}
 .dm-track {background: rgba(29,36,51,.08); border-radius: 4px; height: 9px; overflow: hidden}
 .dm-track i {display: block; height: 100%; border-radius: 0 4px 4px 0}
@@ -804,7 +810,33 @@ def team_data(fmt: str, cutoff: int) -> tuple[pd.DataFrame, pd.DataFrame, pd.Dat
 SHOW_SLUGS = {name: name.split()[0].lower() for name in CATEGORIES}  # "Tera types" -> "tera"
 
 
-def hero(info: dict, label: str, fmt: str, cutoff: int, latest, change, places, peak) -> str:
+def cutoff_strip(fmt: str, cutoff: int, mon: str, month, all_cutoffs: pd.DataFrame) -> str:
+    """The Pokémon's usage at every rating cutoff in one month: the same Pokémon can be on 6% of all
+    teams and 26% of top players' teams, so one number on its own misleads. Click one to switch to it."""
+    fmts = formats()
+    cutoffs = [int(c) for c in fmts.loc[fmts["format"] == fmt, "cutoffs"].iloc[0]]
+    rates = all_cutoffs[all_cutoffs["month"] == month].set_index("cutoff")["usage_rate"]
+    names = {cutoffs[0]: "All players"} if cutoffs[0] == 0 else {}
+    if len(cutoffs) > 1:
+        names[cutoffs[-1]] = f"Top players ({cutoffs[-1]})"
+    chips = "".join(
+        f'<a class="dm-link{" on" if c == cutoff else ""}" href="./?{esc(urlencode({"format": fmt, "cutoff": c, "pokemon": mon}))}">'
+        f'<span class="dm-nm">{names.get(c, c)}</span> <b class="dm-num">{f"{rates[c]:.1%}" if c in rates.index else "–"}</b></a>'
+        for c in cutoffs
+    )
+    return f'<div class="dm-cuts"><span>By player rating:</span>{chips}</div>'
+
+
+def article_link(fmt: str) -> None:
+    """Point Gen 3 OU visitors to the research article about it."""
+    if fmt == "gen3ou":
+        st.html(
+            f'<div class="dm-article"><b>Do top players set the meta?</b> Eleven years of Gen 3 OU, and how Registeel took off. '
+            f'<a href="{GEN3_ARTICLE}" target="_blank" rel="noopener">Read the article</a></div>'
+        )
+
+
+def hero(info: dict, label: str, fmt: str, cutoff: int, latest, change, places, peak, strip: str = "") -> str:
     types = [t for t in (info.get("type_1"), info.get("type_2")) if isinstance(t, str)]
     stats = "".join(
         f'<div class="dm-stat"><span>{name}</span><b class="dm-num dm-r">{int(info[c])}</b>{bar(info[c], 200, TYPE_COLORS.get(types[0], BLUE))}</div>'
@@ -834,7 +866,7 @@ def hero(info: dict, label: str, fmt: str, cutoff: int, latest, change, places, 
         f'{f"""<span class="dm-badge" style="background:rgba(29,36,51,.08);color:{INK}">{debut}</span>""" if debut else ""}'
         f'<div class="dm-kpis"><div class="dm-kpi"><span>On teams</span><b>{latest["usage_rate"]:.1%}</b>{change_text(change)} <span>vs last month</span></div>'
         f'<div class="dm-kpi"><span>Usage rank</span><b>#{int(latest["usage_rank"])}</b>{places_text(places)} <span>vs last month</span></div>'
-        f'<div class="dm-kpi"><span>Peak</span><b>{peak["usage_rate"]:.1%}</b><span>{peak["month"]:%b %Y}</span></div></div></div>'
+        f'<div class="dm-kpi"><span>Peak{f" at {cutoff}" if cutoff else ""}</span><b>{peak["usage_rate"]:.1%}</b><span>{peak["month"]:%b %Y}</span></div></div>{strip}</div>'
         f'<div>{f"""<div class="dm-eyebrow" style="margin-bottom:4px">Base stats · {int(info["base_stat_total"])} total</div>""" if info else ""}'
         f'{stats}<div style="height:8px"></div>{defence}</div></div>'
     )
@@ -963,7 +995,9 @@ def pokemon_page() -> None:
         latest["usage_rate"] - before["usage_rate"].iloc[0] if not before.empty else None,
         before["usage_rank"].iloc[0] - latest["usage_rank"] if not before.empty else float("nan"),
         usage.loc[usage["usage_rate"].idxmax()],
+        cutoff_strip(fmt, cutoff, mon, now, all_cutoffs),
     ))
+    article_link(fmt)
     last_month = months_for(fmt, cutoff)[-1]
     if now < last_month:
         st.info(f"{mon_label} was last seen here in {now:%B %Y}, so that is the month shown (the latest data is {last_month:%B %Y}).")
@@ -1332,6 +1366,7 @@ def overview_page() -> None:
     if battles < FEW_BATTLES:
         st.warning(f"Only {battles:,} battles were played in {format_label(fmt)} this month, so a few players can move every number below.")
     st.html(podium(now, fmt, cutoff))
+    article_link(fmt)
 
     # --- Headline numbers ---
     trend = format_trend(fmt, cutoff)
