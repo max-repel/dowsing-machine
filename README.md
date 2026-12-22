@@ -11,15 +11,15 @@ answers questions like:
 - Which Pokémon are underused but perform well, and do they rise later?
 - What do top-rated players use that the average player doesn't?
 
-**[Try the live app](https://dowsing-mchn.streamlit.app/)**: pick any Gen 9 format, rating cutoff and Pokémon. Every screenshot below links to its view in the app.
+**[Try the live app](https://dowsing-mchn.streamlit.app/)**: pick any Gen 9 format or Gen 3 OU, a rating cutoff and Pokémon. Every screenshot below links to its view in the app.
 
 | | |
 |---|---|
 | **Sources** | PokeAPI (REST, 12 endpoints) · Smogon chaos JSON (monthly) |
-| **Coverage** | Gen 9, Nov 2022 – Nov 2026 (49 months), 25 formats (OU, Ubers, UU, RU, NU, PU, ZU, LC, VGC regulations incl. Pokémon Champions), all rating cutoffs |
-| **Scale** | 107M raw teammate rows · 19.4M move rows · 1,351 Pokémon forms |
+| **Coverage** | Gen 9, Nov 2022 – Nov 2026 (49 months), 25 formats (OU, Ubers, UU, RU, NU, PU, ZU, LC, VGC regulations incl. Pokémon Champions), all rating cutoffs. Plus Gen 3 OU since Mar 2015 (141 months), with the types, stats and type chart of its time |
+| **Scale** | 116M raw teammate rows · 22.4M move rows · 1,351 Pokémon forms |
 | **Stack** | Python · dlt · DuckDB · dbt-core · Apache Arrow · Dagster · Streamlit · MotherDuck · scikit-learn |
-| **Models / tests** | 56 dbt models · 161 data tests |
+| **Models / tests** | 59 dbt models · 168 data tests |
 
 [![The Streamlit app: Dragonite's current set in Gen 9 OU and what changed over the past year](docs/app.png)](https://dowsing-mchn.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=dragonite&show=moves)
 
@@ -235,7 +235,7 @@ an `md:` address, with the token kept in Streamlit's secrets, and to the local f
 | `staging` | views | One model per raw table: rename, cast, light cleanup. Builds the cross-source join key with `to_showdown_id()` (lowercase alphanumerics). |
 | `intermediate` | tables | Resolves Smogon names to PokeAPI IDs for Pokémon, moves, items and abilities. Computes each Pokémon's total weight, the denominator for every share. |
 | `marts` | tables | Star schema. Dimensions: `dim_pokemon`, `dim_move`, `dim_item`, `dim_ability`, `dim_nature`, `dim_format`. Facts per month × format × rating cutoff: usage (with rank and month-over-month change), moves, items, abilities, Tera types, natures, teammates, checks & counters, battles per format. |
-| `presentation` | tables | Wide `rpt_pokemon_*_monthly` tables for the app (moves, items, abilities, Tera types, natures, teammates, checks & counters): names joined in, ranks precomputed, so every app query is a simple filter. `rpt_pokemon` holds each Pokémon's display name, types, base stats and sprite links for the header; `rpt_format_usage_monthly` every Pokémon's usage, rank and change per month, for the format overview. `rpt_pokemon_spreads_monthly` keeps each Pokémon's most common EV spreads and `rpt_type_matchups` the type chart. `rpt_team_members` and `rpt_team_pairs` hold the latest month's roles, pairings and matchups for the team builder. They never redefine a metric, only reshape what the layers below provide. |
+| `presentation` | tables | Wide `rpt_pokemon_*_monthly` tables for the app (moves, items, abilities, Tera types, natures, teammates, checks & counters): names joined in, ranks precomputed, so every app query is a simple filter. `rpt_pokemon` holds each Pokémon's display name, types, base stats and sprite links for the header; `rpt_format_usage_monthly` every Pokémon's usage, rank and change per month, for the format overview. `rpt_pokemon_spreads_monthly` keeps each Pokémon's most common EV spreads and `rpt_type_chart` the type chart of each generation, and `rpt_pokemon_generations` each Pokémon's types and stats in it. `rpt_team_members` and `rpt_team_pairs` hold the latest month's roles, pairings and matchups for the team builder. They never redefine a metric, only reshape what the layers below provide. |
 
 ## Design decisions
 
@@ -319,7 +319,7 @@ Tusk as a Dragonite counter. The chart still plots the rate, which is easier to 
 
 ## Testing
 
-161 dbt tests, run on every `dbt build`, and in CI on every push and pull request
+168 dbt tests, run on every `dbt build`, and in CI on every push and pull request
 ([workflow](.github/workflows/dbt-build.yml)). CI loads PokeAPI (cached weekly, to go easy on a
 free API) plus two months of gen9ou into a fresh DuckDB file, then runs the full `dbt build`.
 The two months are February and March 2026, on either side of Smogon's checks-and-counters
@@ -436,8 +436,8 @@ This is the second version of the project.
    incremental loading for free) and moved every transformation into dbt, where it's
    version-controlled, documented and tested. The v1 loaders are in this repo's git history.
 
-The rebuild also narrowed the scope to Gen 9 to get the pipeline right first. Earlier generations
-are on the roadmap.
+The rebuild also narrowed the scope to Gen 9 to get the pipeline right first. Gen 3 OU is the
+first earlier format to come back; more are on the roadmap.
 
 ## Roadmap
 

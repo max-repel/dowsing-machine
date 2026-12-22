@@ -42,6 +42,10 @@ FORMATS = [
     # VGC regulations, excluding best-of-3 duplicates. From 2026-04 official VGC is played
     # in Pokémon Champions (gen9championsvgc2026regma, ...): the old gen9vgc formats end 2026-06.
     r"gen9(champions)?vgc20\d\d[a-z0-9]*?(?<!bo3)",
+    # The most played old generation. Its files go back to 2015-03, before START_MONTH: load the
+    # older months once with --start 2015-03 --end 2022-10 --formats gen3ou. (gen3oubeta, 2014-11
+    # to 2015-03, is left out: few battles, and it overlaps gen3ou.)
+    r"gen3ou",
 ]
 
 # Only plain monthly folders. Smogon also has special ones such as 2020-11-H1 and

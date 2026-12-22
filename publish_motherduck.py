@@ -24,7 +24,10 @@ import duckdb
 SORT = "format, cutoff, smogon_pokemon, month"
 # Tables read another way: the format overview filters by month, not by Pokémon.
 # rpt_pokemon (one row per Pokémon, no month/format columns) is copied unsorted.
-SORTS = {"rpt_format_usage_monthly": "format, cutoff, month, usage_rank"}
+SORTS = {
+    "rpt_format_usage_monthly": "format, cutoff, month, usage_rank",
+    "rpt_pokemon_generations": "smogon_pokemon, generation_id",
+}
 
 
 DEFAULT_TARGET = "md:dowsing_machine"

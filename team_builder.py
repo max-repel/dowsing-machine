@@ -34,7 +34,16 @@ ROLES = {
     "Physical attacker": ("physical_moves", 2.0),
     "Special attacker": ("special_moves", 2.0),
 }
+# Stealth Rock and U-turn arrived in Gen 4. Before that, Spikes was the only entry hazard.
+ROLES_BEFORE_GEN_4 = {
+    "Spikes": ("spikes_share", 0.5),
+    **{role: spec for role, spec in ROLES.items() if role not in ("Stealth Rock", "Pivoting")},
+}
 FILLED = 0.6  # a role counts as covered from this much of the full amount
+
+
+def roles_for(generation: int) -> dict:
+    return ROLES if generation >= 4 else ROLES_BEFORE_GEN_4
 
 
 def types_of(row) -> list[str]:
@@ -63,8 +72,8 @@ def edges(members: pd.DataFrame, pairs: pd.DataFrame, defence: pd.DataFrame) -> 
     return known.fillna(guess), known.notna()
 
 
-def role_fill(members: pd.DataFrame) -> pd.DataFrame:
-    return pd.DataFrame({role: (members[col] / full).clip(upper=1) for role, (col, full) in ROLES.items()})
+def role_fill(members: pd.DataFrame, roles: dict = ROLES) -> pd.DataFrame:
+    return pd.DataFrame({role: (members[col] / full).clip(upper=1) for role, (col, full) in roles.items()})
 
 
 def type_balance(team: list[str], defence: pd.DataFrame) -> pd.DataFrame:
@@ -82,7 +91,7 @@ def team_answers(team: list[str], edge: pd.DataFrame, usage: pd.Series) -> pd.Da
 
 
 def suggest(team: list[str], members: pd.DataFrame, pairs: pd.DataFrame, chart: pd.DataFrame,
-            min_usage: float = 0.01) -> pd.DataFrame:
+            min_usage: float = 0.01, roles: dict = ROLES) -> pd.DataFrame:
     """Every legal candidate with its four scores and the total, best first."""
     defence = defence_table(members, chart)
     edge, _ = edges(members, pairs, defence)
@@ -110,11 +119,11 @@ def suggest(team: list[str], members: pd.DataFrame, pairs: pd.DataFrame, chart: 
     side = np.sign(1 - defence.loc[pool])
     types = (side * exposed * common).sum(axis=1)
 
-    fill = role_fill(members)
+    fill = role_fill(members, roles)
     missing = (1 - fill.loc[team].max()).clip(lower=0)
-    roles = (fill.loc[pool] * missing).sum(axis=1)
+    role_score = (fill.loc[pool] * missing).sum(axis=1)
 
-    scores = pd.DataFrame({"coverage": coverage, "synergy": synergy, "types": types, "roles": roles})
+    scores = pd.DataFrame({"coverage": coverage, "synergy": synergy, "types": types, "roles": role_score})
     ranks = scores.rank(pct=True)
     late = (len(team) - 1) / (TEAM_SIZE - 2)
     ranks["total"] = sum(ranks[k] * ((1 - late) * w + late * WEIGHTS_LAST[k]) for k, w in WEIGHTS.items())

@@ -262,14 +262,14 @@ models:
         description: 1 = most used, so ranks are unique per Pokémon.
         data_tests: [not_null]
 
-  - name: rpt_type_matchups
+  - name: rpt_type_chart
     description: >
-      The full type chart: damage multiplier for every attacking type x defending type,
-      neutral pairs included. For a dual type, multiply the two defending rows.
+      The full type chart of each generation: damage multiplier for every attacking type x
+      defending type, neutral pairs included. For a dual type, multiply the two defending rows.
     data_tests:
       - unique:
           arguments:
-            column_name: "attacking_type || '-' || defending_type"
+            column_name: "generation_id || '-' || attacking_type || '-' || defending_type"
     columns:
       - name: damage_multiplier
         data_tests:
@@ -277,6 +277,19 @@ models:
               arguments:
                 values: [0.0, 0.5, 1.0, 2.0]
                 quote: false
+
+  - name: rpt_pokemon_generations
+    description: >
+      Types, base stats and evolution status of each Pokémon in every generation it was used in.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "smogon_pokemon || '-' || generation_id"
+    columns:
+      - name: type_1
+        data_tests: [not_null]
+      - name: base_stat_total
+        data_tests: [not_null]
 
   - name: rpt_team_members
     description: >

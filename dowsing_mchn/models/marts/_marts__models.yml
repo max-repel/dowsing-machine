@@ -208,3 +208,20 @@ models:
               arguments:
                 min_value: 0
                 max_value: 1
+
+  - name: dim_pokemon_generation
+    description: Each Pokémon's types, base stats and evolution status as of each generation with formats.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "pokemon_id || '-' || generation_id"
+    columns:
+      - name: type_1
+        data_tests: [not_null]
+
+  - name: dim_move_generation
+    description: Each move's type, damage class, power, accuracy and PP as of each generation with formats.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "move_id || '-' || generation_id"

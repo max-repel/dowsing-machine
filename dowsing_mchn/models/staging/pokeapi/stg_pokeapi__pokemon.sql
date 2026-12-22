@@ -11,5 +11,6 @@ select
     base_experience,
     sprites__front_default                          as sprite_url,
     sprites__other__showdown__front_default         as showdown_sprite_url,
-    sprites__other__official_artwork__front_default as artwork_url
+    sprites__other__official_artwork__front_default as artwork_url,
+    sprites__versions__generation_iii__emerald__front_default as emerald_sprite_url   -- Gens 1-3 only
 from {{ source('pokeapi', 'pokemon') }}

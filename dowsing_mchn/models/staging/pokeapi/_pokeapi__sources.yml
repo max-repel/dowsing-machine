@@ -12,12 +12,17 @@ sources:
       - name: pokemon__stats
       - name: pokemon__types
       - name: pokemon__abilities
+      - name: pokemon__past_types
+      - name: pokemon__past_types__types
+      - name: pokemon__past_stats
+      - name: pokemon__past_stats__stats
       - name: pokemon__moves
       - name: pokemon__moves__version_group_details
       - name: pokemon_species
       - name: pokemon_species__varieties
       - name: move
       - name: move__effect_entries
+      - name: move__past_values
       - name: ability
       - name: ability__effect_entries
       - name: item
@@ -25,6 +30,10 @@ sources:
       - name: type__damage_relations__double_damage_to
       - name: type__damage_relations__half_damage_to
       - name: type__damage_relations__no_damage_to
+      - name: type__past_damage_relations
+      - name: type__past_damage_relations__damage_relations__double_damage_from
+      - name: type__past_damage_relations__damage_relations__half_damage_from
+      - name: type__past_damage_relations__damage_relations__no_damage_from
       - name: nature
       - name: generation
       - name: version_group

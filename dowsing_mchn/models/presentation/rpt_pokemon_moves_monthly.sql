@@ -16,7 +16,7 @@ select
     u.usage_rank                            as pokemon_usage_rank,
     f.move_id,
     m.move_name,
-    m.type_name                             as move_type,
+    m.type_name                             as move_type,           -- as of the format's generation
     m.damage_class                          as move_damage_class,
     f.usage_share,                          -- share of this Pokémon's teams running the move
     -- row_number, not rank: ties get distinct ranks (broken by name), so
@@ -26,7 +26,8 @@ select
         order by f.usage_share desc, m.move_name
     )                                       as move_rank
 from {{ ref('fct_moves_monthly') }} f
-join {{ ref('dim_move') }} m using (move_id)
+join {{ ref('dim_format') }} d using (format)
+join {{ ref('dim_move_generation') }} m using (move_id, generation_id)
 join {{ ref('dim_pokemon') }} p using (pokemon_id)
 left join {{ ref('fct_usage_monthly') }} u
     on  u.month = f.month
