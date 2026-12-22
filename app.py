@@ -100,6 +100,10 @@ FEW_BATTLES = 1000
 # Smogon's usual usage line for a tier: a 50% chance of meeting it at least once in 15 games.
 OU_LINE = 0.0452
 
+# Query results are kept this long. They must expire: publishing new data doesn't restart the
+# hosted app, so without a limit it keeps serving whatever it read before the publish.
+CACHE_TTL = "1h"
+
 CSS = """
 <style>
 .stApp, .stAppHeader {background: #f6f8fb}
@@ -262,7 +266,7 @@ def query(sql: str, params: list) -> pd.DataFrame:
     return connection().cursor().execute(sql, params).df()
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def formats() -> pd.DataFrame:
     # The abilities table is the smallest per-Pokémon rpt table and has a row for every
     # Pokémon seen (a Pokémon's weight is the sum of its ability weights), so it is the
@@ -279,7 +283,7 @@ def formats() -> pd.DataFrame:
     )
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def pokemon_options(fmt: str, cutoff: int) -> pd.DataFrame:
     df = query(
         """
@@ -307,7 +311,7 @@ def pokemon_options(fmt: str, cutoff: int) -> pd.DataFrame:
     return df
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def pokemon_info(mon: str, generation: int) -> dict:
     """Display name, with images, types and base stats as they were in that generation."""
     df = query(
@@ -325,7 +329,7 @@ def pokemon_info(mon: str, generation: int) -> dict:
     return df.iloc[0].to_dict() if not df.empty else {}
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def months_for(fmt: str, cutoff: int) -> list:
     df = query(
         """
@@ -337,7 +341,7 @@ def months_for(fmt: str, cutoff: int) -> list:
     return list(df["month"])
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def usage_by_cutoff(fmt: str, mon: str) -> pd.DataFrame:
     """The Pokémon's usage and rank in every month, at every rating cutoff of the format."""
     return query(
@@ -356,7 +360,7 @@ def with_pretty_names(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def format_month(fmt: str, cutoff: int, month) -> pd.DataFrame:
     """Every Pokémon used in one month of a format, most used first."""
     return with_pretty_names(query(
@@ -369,7 +373,7 @@ def format_month(fmt: str, cutoff: int, month) -> pd.DataFrame:
     ))
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def format_history(fmt: str, cutoff: int, start, end, mons: tuple) -> pd.DataFrame:
     """Monthly usage of the given Pokémon over a range of months."""
     return with_pretty_names(query(
@@ -383,7 +387,7 @@ def format_history(fmt: str, cutoff: int, start, end, mons: tuple) -> pd.DataFra
     ))
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def category_history(category: str, fmt: str, cutoff: int, mon: str, start, end, top_n: int) -> pd.DataFrame:
     """Every month of history, within the range, for the N things with the highest peak
     share that were in the top N in at least one month of it.
@@ -576,7 +580,7 @@ def heading(title: str, sub: str = "") -> str:
 
 # --- Data for the new sections --------------------------------------------------------
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def set_snapshot(category: str, fmt: str, cutoff: int, mon: str, now, then) -> pd.DataFrame:
     """Each thing's share in two months. `then` is empty (NaN) if the category has no data
     at all in that month, and 0 if it has data but this thing wasn't used."""
@@ -603,7 +607,7 @@ def set_snapshot(category: str, fmt: str, cutoff: int, mon: str, now, then) -> p
 EV_NAMES = {"ev_hp": "HP", "ev_atk": "Atk", "ev_def": "Def", "ev_spa": "SpA", "ev_spd": "SpD", "ev_spe": "Spe"}
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def spreads(fmt: str, cutoff: int, mon: str, month) -> pd.DataFrame:
     """Most common nature + EV spreads. dbt has already set leftover points to 0 and merged
     the spreads that only differed there."""
@@ -624,7 +628,7 @@ def spreads(fmt: str, cutoff: int, mon: str, month) -> pd.DataFrame:
     return df
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def type_matchups(types: tuple, generation: int) -> dict:
     """Damage multiplier of every attacking type against this typing in that generation (abilities ignored)."""
     df = query(
@@ -637,7 +641,7 @@ def type_matchups(types: tuple, generation: int) -> dict:
     return dict(zip(df["attacking_type"], df["multiplier"]))
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def usage_elsewhere(fmt: str, mon: str, month) -> pd.DataFrame:
     """Usage in every other format that month, at each format's second-highest cutoff."""
     return query(
@@ -655,7 +659,7 @@ def usage_elsewhere(fmt: str, mon: str, month) -> pd.DataFrame:
     )
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def partners(fmt: str, cutoff: int, mon: str, month) -> pd.DataFrame:
     """This month's teammates, with how much more often than chance they appear together."""
     return query(
@@ -672,7 +676,7 @@ def partners(fmt: str, cutoff: int, mon: str, month) -> pd.DataFrame:
     )
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def threats(fmt: str, cutoff: int, mon: str, month) -> pd.DataFrame:
     return query(
         """
@@ -685,7 +689,7 @@ def threats(fmt: str, cutoff: int, mon: str, month) -> pd.DataFrame:
     )
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def format_trend(fmt: str, cutoff: int) -> pd.DataFrame:
     """Battles and diversity per month. Diversity is the effective number of Pokémon: how
     many equally popular ones would give the same spread of usage (inverse Simpson index)."""
@@ -700,7 +704,7 @@ def format_trend(fmt: str, cutoff: int) -> pd.DataFrame:
     )
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def elite_picks(fmt: str, top: int, month) -> pd.DataFrame:
     """Usage among all players (cutoff 0) next to the top cutoff."""
     return with_pretty_names(query(
@@ -716,7 +720,7 @@ def elite_picks(fmt: str, top: int, month) -> pd.DataFrame:
     ))
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def duos(fmt: str, cutoff: int, month) -> pd.DataFrame:
     """Pairs on at least 3% of teams, by how much more often than chance they appear
     together. Each pair is stored under both Pokémon, so keep one row per pair."""
@@ -745,13 +749,13 @@ def duos(fmt: str, cutoff: int, month) -> pd.DataFrame:
     )
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def base_speeds(mons: tuple, generation: int) -> dict:
     df = query("select smogon_pokemon, speed from presentation.rpt_pokemon_generations where generation_id = ? and list_contains(?, smogon_pokemon)", [generation, list(mons)])
     return dict(zip(df["smogon_pokemon"], df["speed"]))
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def generation_share(fmt: str, cutoff: int) -> pd.DataFrame:
     """Per month and generation: the share of team slots its Pokémon fill, and their share of
     the pool (fully evolved Pokémon anyone used in the format that month, at any rating)."""
@@ -770,7 +774,7 @@ def generation_share(fmt: str, cutoff: int) -> pd.DataFrame:
     )
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def team_formats() -> list:
     """Singles formats with current data. Not VGC: you bring 4 of 6 there, and Smogon has
     little or no matchup data for it."""
@@ -778,7 +782,7 @@ def team_formats() -> list:
     return [f for f in df["format"] if "vgc" not in f]
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def team_data(fmt: str, cutoff: int) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     members = query("select * from presentation.rpt_team_members where format = ? and cutoff = ? order by usage_rate desc, teams desc", [fmt, cutoff])
     members["display_name"] = members["display_name"].map(pretty)
