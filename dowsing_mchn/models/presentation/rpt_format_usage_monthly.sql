@@ -32,9 +32,9 @@ select
     u.smogon_pokemon,
     u.pokemon_id,
     p.display_name,
-    p.type_1,
-    p.type_2,
-    p.sprite_url,
+    g.type_1,                               -- as of the format's generation
+    g.type_2,
+    g.sprite_url,
     u.usage_rate,
     u.usage_rank,
     u.prev_month_usage_rate,
@@ -48,6 +48,8 @@ select
     f.num_battles                           -- battles in the format that month (same for every cutoff)
 from usage u
 join {{ ref('rpt_pokemon') }} p using (smogon_pokemon)
+join {{ ref('dim_format') }} d using (format)
+join {{ ref('rpt_pokemon_generations') }} g using (smogon_pokemon, generation_id)
 join {{ ref('fct_format_monthly') }} f using (month, format, cutoff)
 window w as (partition by u.format, u.cutoff, u.smogon_pokemon order by u.month)
 -- Sorted by the overview's filter columns (format, cutoff, month) so zone maps skip

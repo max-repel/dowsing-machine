@@ -40,3 +40,4 @@ pokemon,arceuswater,arceus,Arceus types are forms only (types differ from base a
 item,prettyfeather,pretty-wing,Renamed Pretty Wing -> Pretty Feather in Gen 9
 item,leek,stick,PokeAPI still uses the old name Stick
 move,visegrip,vice-grip,Smogon spells it Vise Grip
+item,mail,orange-mail,Smogon counts every Mail as one item; Orange Mail stands in for all of them

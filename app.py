@@ -100,6 +100,10 @@ FEW_BATTLES = 1000
 # Smogon's usual usage line for a tier: a 50% chance of meeting it at least once in 15 games.
 OU_LINE = 0.0452
 
+# Query results are kept this long. They must expire: publishing new data doesn't restart the
+# hosted app, so without a limit it keeps serving whatever it read before the publish.
+CACHE_TTL = "1h"
+
 CSS = """
 <style>
 .stApp, .stAppHeader {background: #f6f8fb}
@@ -171,9 +175,14 @@ a.dm-link:hover .dm-nm {text-decoration: underline}
 .dm-pod {display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-radius: 14px; border: 1px solid #e2e7ef}
 .dm-pod img {width: 118px; height: 118px; object-fit: contain}
 .dm-pod .big {font-size: 1.7rem; font-weight: 600; line-height: 1.2}
+/* Gen 3's 64 px pixel art: enlarge by whole numbers with hard edges, or it looks blurry. */
+.dm-hero .art[src*="/generation-iii/"] {width: 192px; height: 192px; image-rendering: pixelated}
+.dm-pod img[src*="/generation-iii/"] {width: 128px; height: 128px; image-rendering: pixelated}
+.dm-mem img[src*="/generation-iii/"] {width: 64px; height: 64px; margin: 14px}
 @media (max-width: 900px) {
   .dm-hero, .dm-podium {grid-template-columns: 1fr} .dm-hero {justify-items: start; padding: 18px} .dm-hero > div {width: 100%}
   .dm-hero .art {width: 140px; height: 140px} .dm-pod img {width: 80px; height: 80px}
+  .dm-hero .art[src*="/generation-iii/"] {width: 128px; height: 128px} .dm-pod img[src*="/generation-iii/"] {width: 64px; height: 64px}
   .dm-rank {grid-template-columns: 22px 34px 1fr 50px 46px} .dm-rank .wide, .dm-move .wide, .dm-partner .wide {display: none}
   .dm-move {grid-template-columns: 1fr 74px 48px 72px} .dm-partner {grid-template-columns: 36px 1fr 44px 112px} .dm-speeds {columns: 1}
   .dm-team {grid-template-columns: repeat(3, 1fr)} .dm-sug {grid-template-columns: 48px 1fr} .dm-sug .parts {display: none} .dm-sug img {width: 48px; height: 48px}
@@ -196,8 +205,8 @@ def showdown_id(name: str) -> str:
 def format_label(fmt: str) -> str:
     """'gen9ou' -> 'Gen 9 OU', 'gen9vgc2025regg' -> 'Gen 9 VGC 2025 Reg G',
     'gen9championsvgc2026regmc' -> 'Champions VGC 2026 Reg M-C' (Pokémon Champions)."""
-    rest = fmt.removeprefix("gen9")
-    game = "Gen 9"
+    gen, rest = re.fullmatch(r"gen(\d+)(.*)", fmt).groups()
+    game = f"Gen {gen}"
     if rest.startswith("champions"):
         rest, game = rest.removeprefix("champions"), "Champions"
     vgc = re.fullmatch(r"vgc(\d{4})(?:reg(?:ulation)?([a-z]+)|series(\d))", rest)
@@ -205,6 +214,11 @@ def format_label(fmt: str) -> str:
         year, reg, series = vgc.groups()
         return f"{game} VGC {year} " + (f"Reg {'-'.join(reg.upper())}" if reg else f"Series {series}")
     return f"{game} {rest.capitalize() if rest == 'ubers' else rest.upper()}"
+
+
+def generation_of(fmt: str) -> int:
+    """'gen3ou' -> 3. Types, stats, the type chart and team roles all depend on it."""
+    return int(re.match(r"gen(\d+)", fmt).group(1))
 
 
 def index_of(options, value, default: int) -> int:
@@ -252,7 +266,7 @@ def query(sql: str, params: list) -> pd.DataFrame:
     return connection().cursor().execute(sql, params).df()
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def formats() -> pd.DataFrame:
     # The abilities table is the smallest per-Pokémon rpt table and has a row for every
     # Pokémon seen (a Pokémon's weight is the sum of its ability weights), so it is the
@@ -269,7 +283,7 @@ def formats() -> pd.DataFrame:
     )
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def pokemon_options(fmt: str, cutoff: int) -> pd.DataFrame:
     df = query(
         """
@@ -297,14 +311,25 @@ def pokemon_options(fmt: str, cutoff: int) -> pd.DataFrame:
     return df
 
 
-@st.cache_data
-def pokemon_info(mon: str) -> dict:
-    """Display name, types, base stats and images for the header (one row of rpt_pokemon)."""
-    df = query("select * from presentation.rpt_pokemon where smogon_pokemon = ?", [mon])
+@st.cache_data(ttl=CACHE_TTL)
+def pokemon_info(mon: str, generation: int) -> dict:
+    """Display name, with images, types and base stats as they were in that generation."""
+    df = query(
+        """
+        select p.* replace (
+            g.type_1 as type_1, g.type_2 as type_2, g.hp as hp, g.attack as attack, g.defense as defense,
+            g.special_attack as special_attack, g.special_defense as special_defense, g.speed as speed,
+            g.base_stat_total as base_stat_total, g.sprite_url as sprite_url, g.artwork_url as artwork_url
+        )
+        from presentation.rpt_pokemon p join presentation.rpt_pokemon_generations g using (smogon_pokemon)
+        where p.smogon_pokemon = ? and g.generation_id = ?
+        """,
+        [mon, generation],
+    )
     return df.iloc[0].to_dict() if not df.empty else {}
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def months_for(fmt: str, cutoff: int) -> list:
     df = query(
         """
@@ -316,7 +341,7 @@ def months_for(fmt: str, cutoff: int) -> list:
     return list(df["month"])
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def usage_by_cutoff(fmt: str, mon: str) -> pd.DataFrame:
     """The Pokémon's usage and rank in every month, at every rating cutoff of the format."""
     return query(
@@ -335,7 +360,7 @@ def with_pretty_names(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def format_month(fmt: str, cutoff: int, month) -> pd.DataFrame:
     """Every Pokémon used in one month of a format, most used first."""
     return with_pretty_names(query(
@@ -348,7 +373,7 @@ def format_month(fmt: str, cutoff: int, month) -> pd.DataFrame:
     ))
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def format_history(fmt: str, cutoff: int, start, end, mons: tuple) -> pd.DataFrame:
     """Monthly usage of the given Pokémon over a range of months."""
     return with_pretty_names(query(
@@ -362,7 +387,7 @@ def format_history(fmt: str, cutoff: int, start, end, mons: tuple) -> pd.DataFra
     ))
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def category_history(category: str, fmt: str, cutoff: int, mon: str, start, end, top_n: int) -> pd.DataFrame:
     """Every month of history, within the range, for the N things with the highest peak
     share that were in the top N in at least one month of it.
@@ -555,7 +580,7 @@ def heading(title: str, sub: str = "") -> str:
 
 # --- Data for the new sections --------------------------------------------------------
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def set_snapshot(category: str, fmt: str, cutoff: int, mon: str, now, then) -> pd.DataFrame:
     """Each thing's share in two months. `then` is empty (NaN) if the category has no data
     at all in that month, and 0 if it has data but this thing wasn't used."""
@@ -582,7 +607,7 @@ def set_snapshot(category: str, fmt: str, cutoff: int, mon: str, now, then) -> p
 EV_NAMES = {"ev_hp": "HP", "ev_atk": "Atk", "ev_def": "Def", "ev_spa": "SpA", "ev_spd": "SpD", "ev_spe": "Spe"}
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def spreads(fmt: str, cutoff: int, mon: str, month) -> pd.DataFrame:
     """Most common nature + EV spreads. dbt has already set leftover points to 0 and merged
     the spreads that only differed there."""
@@ -603,20 +628,20 @@ def spreads(fmt: str, cutoff: int, mon: str, month) -> pd.DataFrame:
     return df
 
 
-@st.cache_data
-def type_matchups(types: tuple) -> dict:
-    """Damage multiplier of every attacking type against this typing (abilities ignored)."""
+@st.cache_data(ttl=CACHE_TTL)
+def type_matchups(types: tuple, generation: int) -> dict:
+    """Damage multiplier of every attacking type against this typing in that generation (abilities ignored)."""
     df = query(
         """
         select attacking_type, product(damage_multiplier::double) as multiplier
-        from presentation.rpt_type_matchups where list_contains(?, defending_type) group by attacking_type
+        from presentation.rpt_type_chart where generation_id = ? and list_contains(?, defending_type) group by attacking_type
         """,
-        [list(types)],
+        [generation, list(types)],
     )
     return dict(zip(df["attacking_type"], df["multiplier"]))
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def usage_elsewhere(fmt: str, mon: str, month) -> pd.DataFrame:
     """Usage in every other format that month, at each format's second-highest cutoff."""
     return query(
@@ -634,7 +659,7 @@ def usage_elsewhere(fmt: str, mon: str, month) -> pd.DataFrame:
     )
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def partners(fmt: str, cutoff: int, mon: str, month) -> pd.DataFrame:
     """This month's teammates, with how much more often than chance they appear together."""
     return query(
@@ -651,7 +676,7 @@ def partners(fmt: str, cutoff: int, mon: str, month) -> pd.DataFrame:
     )
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def threats(fmt: str, cutoff: int, mon: str, month) -> pd.DataFrame:
     return query(
         """
@@ -664,7 +689,7 @@ def threats(fmt: str, cutoff: int, mon: str, month) -> pd.DataFrame:
     )
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def format_trend(fmt: str, cutoff: int) -> pd.DataFrame:
     """Battles and diversity per month. Diversity is the effective number of Pokémon: how
     many equally popular ones would give the same spread of usage (inverse Simpson index)."""
@@ -679,7 +704,7 @@ def format_trend(fmt: str, cutoff: int) -> pd.DataFrame:
     )
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def elite_picks(fmt: str, top: int, month) -> pd.DataFrame:
     """Usage among all players (cutoff 0) next to the top cutoff."""
     return with_pretty_names(query(
@@ -695,7 +720,7 @@ def elite_picks(fmt: str, top: int, month) -> pd.DataFrame:
     ))
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def duos(fmt: str, cutoff: int, month) -> pd.DataFrame:
     """Pairs on at least 3% of teams, by how much more often than chance they appear
     together. Each pair is stored under both Pokémon, so keep one row per pair."""
@@ -712,23 +737,25 @@ def duos(fmt: str, cutoff: int, month) -> pd.DataFrame:
             where t.format = ? and t.cutoff = ? and t.month = ?
             group by a, b having together >= 0.03
         )
-        select p.*, x.display_name as name_a, x.sprite_url as image_a, y.display_name as name_b, y.sprite_url as image_b
+        select p.*, x.display_name as name_a, i.sprite_url as image_a, y.display_name as name_b, j.sprite_url as image_b
         from pairs p
         join presentation.rpt_pokemon x on x.smogon_pokemon = p.a
         join presentation.rpt_pokemon y on y.smogon_pokemon = p.b
+        join presentation.rpt_pokemon_generations i on i.smogon_pokemon = p.a and i.generation_id = ?
+        join presentation.rpt_pokemon_generations j on j.smogon_pokemon = p.b and j.generation_id = ?
         order by lift desc limit 8
         """,
-        [fmt, cutoff, month, fmt, cutoff, month],
+        [fmt, cutoff, month, fmt, cutoff, month, generation_of(fmt), generation_of(fmt)],
     )
 
 
-@st.cache_data
-def base_speeds(mons: tuple) -> dict:
-    df = query("select smogon_pokemon, speed from presentation.rpt_pokemon where list_contains(?, smogon_pokemon)", [list(mons)])
+@st.cache_data(ttl=CACHE_TTL)
+def base_speeds(mons: tuple, generation: int) -> dict:
+    df = query("select smogon_pokemon, speed from presentation.rpt_pokemon_generations where generation_id = ? and list_contains(?, smogon_pokemon)", [generation, list(mons)])
     return dict(zip(df["smogon_pokemon"], df["speed"]))
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def generation_share(fmt: str, cutoff: int) -> pd.DataFrame:
     """Per month and generation: the share of team slots its Pokémon fill, and their share of
     the pool (fully evolved Pokémon anyone used in the format that month, at any rating)."""
@@ -736,17 +763,18 @@ def generation_share(fmt: str, cutoff: int) -> pd.DataFrame:
         """
         select u.month, p.debut_generation as gen,
                coalesce(sum(u.usage_rate) filter (where u.cutoff = ?), 0) as slots,
-               count(*) filter (where u.cutoff = 0 and p.is_fully_evolved) as pool
+               count(*) filter (where u.cutoff = 0 and g.is_fully_evolved) as pool
         from presentation.rpt_format_usage_monthly u join presentation.rpt_pokemon p using (smogon_pokemon)
+        join presentation.rpt_pokemon_generations g on g.smogon_pokemon = u.smogon_pokemon and g.generation_id = ?
         where u.format = ? and u.cutoff in (0, ?) and p.debut_generation is not null
         group by u.month, p.debut_generation
         order by u.month, gen
         """,
-        [cutoff, fmt, cutoff],
+        [cutoff, generation_of(fmt), fmt, cutoff],
     )
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def team_formats() -> list:
     """Singles formats with current data. Not VGC: you bring 4 of 6 there, and Smogon has
     little or no matchup data for it."""
@@ -754,12 +782,12 @@ def team_formats() -> list:
     return [f for f in df["format"] if "vgc" not in f]
 
 
-@st.cache_data
+@st.cache_data(ttl=CACHE_TTL)
 def team_data(fmt: str, cutoff: int) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     members = query("select * from presentation.rpt_team_members where format = ? and cutoff = ? order by usage_rate desc, teams desc", [fmt, cutoff])
     members["display_name"] = members["display_name"].map(pretty)
     pairs = query("select smogon_pokemon, other_pokemon, teammate_lift, matchup_edge from presentation.rpt_team_pairs where format = ? and cutoff = ?", [fmt, cutoff])
-    chart = query("select * from presentation.rpt_type_matchups", []).pivot(index="attacking_type", columns="defending_type", values="damage_multiplier")
+    chart = query("select * from presentation.rpt_type_chart where generation_id = ?", [generation_of(fmt)]).pivot(index="attacking_type", columns="defending_type", values="damage_multiplier")
     return members.set_index("smogon_pokemon"), pairs, chart
 
 
@@ -774,7 +802,7 @@ def hero(info: dict, label: str, fmt: str, cutoff: int, latest, change, places, 
         f'<div class="dm-stat"><span>{name}</span><b class="dm-num dm-r">{int(info[c])}</b>{bar(info[c], 200, TYPE_COLORS.get(types[0], BLUE))}</div>'
         for c, name in STATS.items()
     ) if info else ""
-    matchups = type_matchups(tuple(types)) if types else {}
+    matchups = type_matchups(tuple(types), generation_of(fmt)) if types else {}
 
     def chips(test) -> str:
         return "".join(
@@ -924,7 +952,7 @@ def pokemon_page() -> None:
     now = latest["month"]
     before = usage[usage["month"] == now - pd.DateOffset(months=1)]
     st.html(hero(
-        pokemon_info(mon), mon_label, fmt, cutoff, latest,
+        pokemon_info(mon, generation_of(fmt)), mon_label, fmt, cutoff, latest,
         latest["usage_rate"] - before["usage_rate"].iloc[0] if not before.empty else None,
         before["usage_rank"].iloc[0] - latest["usage_rank"] if not before.empty else float("nan"),
         usage.loc[usage["usage_rate"].idxmax()],
@@ -946,8 +974,10 @@ def pokemon_page() -> None:
     # --- History: the filters that only matter here sit here ---
     with st.container(border=True, key="card_history"):
         st.html(heading(f"How the {mon_label} set got here", "Pick a part of the set and follow it month by month."))
+        # Terastallization only exists in Gen 9. (Champions keeps the tab, with a note saying why it's empty.)
+        shown = [c for c in CATEGORIES if c != "Tera types" or generation_of(fmt) == 9]
         category = st.segmented_control(
-            "Show", list(CATEGORIES), default=list(CATEGORIES)[index_of(SHOW_SLUGS.values(), url.get("show"), 0)],
+            "Show", shown, default=shown[index_of([SHOW_SLUGS[c] for c in shown], url.get("show"), 0)],
             required=True, label_visibility="collapsed",
         )
         months = months_for(fmt, cutoff)
@@ -1199,7 +1229,7 @@ def podium(now: pd.DataFrame, fmt: str, cutoff: int) -> str:
     for r in now.head(3).itertuples():
         types = [t for t in (r.type_1, r.type_2) if isinstance(t, str)]
         cards += mon_link(fmt, cutoff, r.smogon_pokemon, (
-            f'<div class="dm-pod" style="{tint(types)}"><img src="{esc(pokemon_info(r.smogon_pokemon).get("artwork_url") or r.sprite_url)}" alt="">'
+            f'<div class="dm-pod" style="{tint(types)}"><img src="{esc(pokemon_info(r.smogon_pokemon, generation_of(fmt)).get("artwork_url") or r.sprite_url)}" alt="">'
             f'<div><div class="dm-eyebrow">#{r.usage_rank} most used</div><div class="dm-h dm-nm">{esc(r.display_name)}</div>'
             f'<div class="big">{r.usage_rate:.1%}</div>{change_text(r.usage_rate_change)}</div></div>'
         ))
@@ -1391,7 +1421,7 @@ def overview_page() -> None:
     with right, st.container(border=True, key="card_speed", height="stretch"):
         st.html(heading("Speed tiers", "Base Speed of the 40 most used, fastest first. Hover for names. Items, abilities and EVs change the real order."))
         top40 = now.head(40)
-        speeds = base_speeds(tuple(top40["smogon_pokemon"]))
+        speeds = base_speeds(tuple(top40["smogon_pokemon"]), generation_of(fmt))
         tiers = top40.assign(speed=top40["smogon_pokemon"].map(speeds)).dropna(subset=["speed"]).sort_values(["speed", "usage_rate"], ascending=False)
         st.html('<div class="dm-speeds">' + "".join(
             f'<div class="dm-row dm-speed"><b class="dm-r dm-num">{int(speed)}</b><div style="display:flex;flex-wrap:wrap">'
@@ -1462,7 +1492,7 @@ def suggestion_reasons(mon: str, team: list, members, lift, edge, problems, expo
         reasons.append(f"Resists {and_list(resists)}")
     brings = [r for r in lacking if fill.at[mon, r] >= tb.FILLED]
     if brings:
-        reasons.append(f"Adds a missing role: {and_list([b.lower() if b != 'Stealth Rock' else b for b in brings])}")
+        reasons.append(f"Adds a missing role: {and_list([b if b in ('Stealth Rock', 'Spikes') else b.lower() for b in brings])}")
     shared = [t.capitalize() for t in exposed if defence.at[mon, t] > 1][:3]
     if shared:
         reasons.append(f"But also weak to {and_list(shared)}")
@@ -1520,12 +1550,13 @@ def team_page() -> None:
     problems = answers[(answers["best"] < 0)].head(8)
     balance = tb.type_balance(team, defence)
     exposed = balance[balance["weak"] > balance["resist"]].sort_values(["weak", "resist"], ascending=[False, True]).index.tolist()
-    fill = tb.role_fill(members)
+    roles = tb.roles_for(generation_of(fmt))
+    fill = tb.role_fill(members, roles)
     team_fill = fill.loc[team].max()
-    lacking = [r for r in tb.ROLES if team_fill[r] < tb.FILLED]
+    lacking = [r for r in roles if team_fill[r] < tb.FILLED]
 
     if len(team) < tb.TEAM_SIZE:
-        ranked = tb.suggest(team, members, pairs, chart, 0.01 if rare else 0.03).head(5)
+        ranked = tb.suggest(team, members, pairs, chart, 0.01 if rare else 0.03, roles).head(5)
         lift = pairs[pairs["smogon_pokemon"].isin(team)].pivot(index="other_pokemon", columns="smogon_pokemon", values="teammate_lift")
         with st.container(border=True, key="card_suggest"):
             st.html(heading("Who should join", "The bars compare each one with every other candidate. It's a guide to what fits, not a prediction of wins."))
@@ -1555,7 +1586,7 @@ def team_page() -> None:
         ) or '<div class="dm-sub">No type hits more of the team than resists it.</div>')
         st.html('<div class="dm-eyebrow" style="margin:12px 0 4px">Roles</div>' + "".join(
             f'<div class="dm-row" style="grid-template-columns:22px 1fr;min-height:30px"><b class="{"dm-up" if r not in lacking else "dm-flat"}">{"✓" if r not in lacking else "–"}</b>'
-            f'<span>{r}{"" if r in lacking else f""" <span class="dm-flat">({esc(names[fill.loc[team, r].idxmax()])})</span>"""}</span></div>' for r in tb.ROLES
+            f'<span>{r}{"" if r in lacking else f""" <span class="dm-flat">({esc(names[fill.loc[team, r].idxmax()])})</span>"""}</span></div>' for r in roles
         ))
 
 

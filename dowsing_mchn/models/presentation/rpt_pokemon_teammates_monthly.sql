@@ -45,7 +45,8 @@ select
     k.teammate_rank
 from kept k
 join {{ ref('dim_pokemon') }} p on p.pokemon_id = k.pokemon_id
-join {{ ref('dim_pokemon') }} t on t.pokemon_id = k.teammate_pokemon_id
+join {{ ref('dim_format') }} d on d.format = k.format
+join {{ ref('dim_pokemon_generation') }} t on t.pokemon_id = k.teammate_pokemon_id and t.generation_id = d.generation_id
 left join {{ ref('fct_usage_monthly') }} u
     on  u.month = k.month
     and u.format = k.format

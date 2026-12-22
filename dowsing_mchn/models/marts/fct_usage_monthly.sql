@@ -6,9 +6,14 @@
 -- (a team can't have two of the same species, so the forms' shares add up exactly).
 with usage as (
     select
-        u.*,
+        u.* replace (
+            -- Smogon's files have no usage column before 2015-08. Every team has 6 Pokémon, so
+            -- the weights add up to 6 x teams, and usage = weight / teams.
+            coalesce(u.usage_rate, w.pokemon_weight * 6 / sum(w.pokemon_weight) over (partition by u.month, u.format, u.cutoff)) as usage_rate
+        ),
         m.pokemon_id
     from {{ ref('stg_smogon__usage') }} u
+    left join {{ ref('int_smogon__pokemon_weights') }} w using (month, format, cutoff, pokemon_showdown_id)
     join {{ ref('int_smogon__pokemon_map') }} m on m.smogon_showdown_id = u.pokemon_showdown_id
 ),
 

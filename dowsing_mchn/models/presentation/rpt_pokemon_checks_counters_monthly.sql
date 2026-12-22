@@ -44,7 +44,8 @@ select
     k.counter_rank
 from kept k
 join {{ ref('dim_pokemon') }} p on p.pokemon_id = k.pokemon_id
-join {{ ref('dim_pokemon') }} c on c.pokemon_id = k.counter_pokemon_id
+join {{ ref('dim_format') }} d on d.format = k.format
+join {{ ref('dim_pokemon_generation') }} c on c.pokemon_id = k.counter_pokemon_id and c.generation_id = d.generation_id
 left join {{ ref('fct_usage_monthly') }} u
     on  u.month = k.month
     and u.format = k.format
