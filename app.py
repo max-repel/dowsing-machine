@@ -8,8 +8,11 @@ Reads only the `presentation.rpt_*` tables that dbt builds, through parameterize
 queries (no user-written SQL), on a read-only DuckDB connection.
 """
 
+import base64
+import html
 import os
 import re
+from urllib.parse import urlencode
 
 import altair as alt
 import duckdb
@@ -72,12 +75,11 @@ CATEGORY_NOTES = {
 # which is why "top N" stops at 8. Also set in .streamlit/config.toml.
 PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 BLUE = PALETTE[0]
-# One blue, light to dark: magnitude (heatmap) and ordered things (rating cutoffs). The
-# ordered ramp starts at a step that still stands out from the white background.
-SEQUENTIAL = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"]
+# One blue, light to dark, for ordered things (rating cutoffs). It starts at a step that
+# still stands out from the white background.
 ORDINAL = ["#84b9f3", "#338ced", "#1b64be", "#0e3d7e"]
-# Up and down (risers and fallers): two opposite hues, no third colour for "no change".
-RISE, FALL = "#257de0", "#ec4647"
+# Falling and threats; rising uses BLUE's family (see .dm-up and .dm-down in CSS).
+RED = "#ec4647"
 INK, MUTED, FAINT = "#1d2433", "#5b6577", "#d9dee6"
 
 # Type badge colours (the games' usual palette).
@@ -91,14 +93,79 @@ STATS = {"hp": "HP", "attack": "Attack", "defense": "Defense", "special_attack":
 
 # A Pokémon below this usage rate appears on so few teams that its shares are noisy.
 LOW_USAGE = 0.01
+# Below this many battles in a month, a handful of players decide a format's numbers.
+FEW_BATTLES = 1000
+# Smogon's usual usage line for a tier: a 50% chance of meeting it at least once in 15 games.
+OU_LINE = 0.0452
 
 CSS = """
 <style>
-.dm-brand {font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 1.9rem; line-height: 1.1; margin: 0}
-.dm-tagline {color: #5b6577; font-size: 0.95rem; margin: 0.15rem 0 0.4rem}
-.dm-name {font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 2.3rem; line-height: 1.05; margin-bottom: 0.4rem}
-.dm-eyebrow {text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.72rem; font-weight: 600; color: #5b6577}
-.dm-badge {display: inline-block; padding: 2px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; margin-right: 4px}
+.stApp, .stAppHeader {background: #f6f8fb}
+.stMainBlockContainer {max-width: 1320px; padding-top: 4.2rem}
+[class*="st-key-card"] {background: #fff; box-shadow: 0 1px 2px rgba(29,36,51,.04), 0 6px 20px rgba(29,36,51,.04)}
+.dm-brand {font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 1.7rem; line-height: 1.1}
+.dm-tagline {color: #5b6577; font-size: .95rem; margin-top: .15rem}
+.dm-eyebrow {text-transform: uppercase; letter-spacing: .07em; font-size: .72rem; font-weight: 600; color: #5b6577}
+.dm-h {font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 1.25rem; line-height: 1.2}
+.dm-sub {color: #5b6577; font-size: .84rem; line-height: 1.4; margin: .2rem 0 .7rem}
+.dm-badge {display: inline-block; padding: 2px 11px; border-radius: 999px; font-size: .78rem; font-weight: 600; margin: 0 4px 4px 0}
+.dm-badge.s {padding: 1px 8px; font-size: .7rem; margin: 0}
+.dm-up {color: #1757ac; font-weight: 600} .dm-down {color: #c22f30; font-weight: 600} .dm-flat {color: #5b6577}
+.dm-num {font-variant-numeric: tabular-nums}
+a.dm-link, a.dm-link:hover {color: inherit; text-decoration: none}
+a.dm-link:hover .dm-nm {text-decoration: underline}
+
+.dm-hero {display: grid; grid-template-columns: 210px 1fr 320px; gap: 28px; align-items: center; padding: 22px 28px; border-radius: 14px;
+  border: 1px solid #e2e7ef}
+.dm-hero .art {width: 210px; height: 210px; object-fit: contain}
+.dm-name {font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 2.6rem; line-height: 1.05; margin: .1rem 0 .45rem}
+.dm-kpis {display: flex; flex-wrap: wrap; gap: 14px 34px; margin-top: 16px}
+.dm-kpi b {display: block; font-size: 1.75rem; font-weight: 600; line-height: 1.25}
+.dm-kpi span {font-size: .8rem}
+.dm-kpi span:not([class]) {color: #5b6577}
+.dm-stat {display: grid; grid-template-columns: 58px 32px 1fr; gap: 8px; align-items: center; font-size: .82rem; height: 25px}
+.dm-track {background: rgba(29,36,51,.08); border-radius: 4px; height: 9px; overflow: hidden}
+.dm-track i {display: block; height: 100%; border-radius: 0 4px 4px 0}
+
+.dm-row {display: grid; gap: 10px; align-items: center; min-height: 38px; font-size: .9rem; border-top: 1px solid #eef1f6}
+.dm-row:first-child {border-top: 0}
+.dm-row img {width: 36px; height: 36px; object-fit: contain}
+.dm-row > * {min-width: 0}
+.dm-row .dm-r {white-space: nowrap}
+.dm-nm {display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap}
+.dm-r {text-align: right}
+.dm-move {grid-template-columns: minmax(120px, 1.2fr) 74px 1.6fr 48px 72px}
+.dm-pick {grid-template-columns: 30px 1fr 48px 64px}
+.dm-pick img {width: 28px; height: 28px}
+.dm-rank {grid-template-columns: 26px 36px minmax(0, 1.6fr) 1.1fr 50px 92px 46px}
+.dm-rank .wide img {width: 88px; height: 24px; display: block}
+.dm-mover {grid-template-columns: 36px minmax(0, 1fr) 112px 58px}
+.dm-partner {grid-template-columns: 36px 1.1fr 1fr 44px 112px}
+.dm-duo {grid-template-columns: 76px 1fr 66px 62px}
+.dm-duo .pair {display: flex}
+.dm-elite {grid-template-columns: 36px 1.1fr 1.2fr 122px}
+.dm-type {grid-template-columns: 76px 1fr 40px 58px; min-height: 30px}
+.dm-speeds {columns: 2; column-gap: 28px}
+.dm-speed {grid-template-columns: 34px 1fr; min-height: 38px; break-inside: avoid}
+.dm-dumb {position: relative; height: 12px}
+.dm-dumb u {position: absolute; top: 5px; height: 2px; background: #c3cbd8}
+.dm-dumb i {position: absolute; top: 1px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; box-shadow: 0 0 0 2px #fff}
+.dm-key {display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 0}
+
+.dm-grid {display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px}
+.dm-tile {border: 1px solid #e2e7ef; border-radius: 10px; padding: 11px 14px; background: #fff}
+.dm-tile b {display: block; margin: 1px 0 3px}
+.dm-podium {display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px}
+.dm-pod {display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-radius: 14px; border: 1px solid #e2e7ef}
+.dm-pod img {width: 118px; height: 118px; object-fit: contain}
+.dm-pod .big {font-size: 1.7rem; font-weight: 600; line-height: 1.2}
+@media (max-width: 900px) {
+  .dm-hero, .dm-podium {grid-template-columns: 1fr} .dm-hero {justify-items: start; padding: 18px} .dm-hero > div {width: 100%}
+  .dm-hero .art {width: 140px; height: 140px} .dm-pod img {width: 80px; height: 80px}
+  .dm-rank {grid-template-columns: 22px 34px 1fr 50px 46px} .dm-rank .wide, .dm-move .wide, .dm-partner .wide {display: none}
+  .dm-move {grid-template-columns: 1fr 74px 48px 72px} .dm-partner {grid-template-columns: 36px 1fr 44px 112px} .dm-speeds {columns: 1}
+  .dm-elite {grid-template-columns: 36px 1fr 122px} .dm-elite .dm-dumb {display: none}
+}
 </style>
 """
 
@@ -132,17 +199,19 @@ def index_of(options, value, default: int) -> int:
     return options.index(value) if value in options else default
 
 
-def type_badges(types) -> str:
-    def ink(hex_color: str) -> str:
-        # Dark text on light badges (Electric, Ice...), white on the rest.
-        r, g, b = (int(hex_color[i : i + 2], 16) for i in (1, 3, 5))
-        return INK if 0.299 * r + 0.587 * g + 0.114 * b > 165 else "#ffffff"
+def badge_style(type_name: str) -> str:
+    """Type colour with whichever text colour reads on it: dark on light badges (Electric, Ice...)."""
+    color = TYPE_COLORS.get(type_name, "#888888")
+    r, g, b = (int(color[i : i + 2], 16) for i in (1, 3, 5))
+    return f"background:{color};color:{INK if 0.299 * r + 0.587 * g + 0.114 * b > 150 else '#ffffff'}"
 
-    return "".join(
-        f'<span class="dm-badge" style="background:{TYPE_COLORS.get(t, "#888")};color:{ink(TYPE_COLORS.get(t, "#888888"))}">'
-        f"{t.capitalize()}</span>"
-        for t in types if isinstance(t, str)
-    )
+
+def type_badges(types) -> str:
+    return "".join(f'<span class="dm-badge" style="{badge_style(t)}">{t.capitalize()}</span>' for t in types if isinstance(t, str))
+
+
+def cutoff_words(cutoff: int) -> str:
+    return "all players" if cutoff == 0 else f"rating cutoff {cutoff}"
 
 
 def pp(change: float) -> str:
@@ -329,7 +398,7 @@ def category_history(category: str, fmt: str, cutoff: int, mon: str, start, end,
 # --- Shared page pieces ---------------------------------------------------------------
 
 def masthead(tagline: str) -> None:
-    st.markdown(f'<div class="dm-brand">Dowsing Machine</div><div class="dm-tagline">{tagline}</div>', unsafe_allow_html=True)
+    st.html(f'<div class="dm-brand">Dowsing Machine</div><div class="dm-tagline">{tagline}</div>')
 
 
 def pick_format_and_cutoff(col_format, col_cutoff) -> tuple[str, int]:
@@ -405,21 +474,243 @@ def lines_with_crosshair(df: pd.DataFrame, series: str, order: list, colors: lis
     return (lines + points + rule).properties(height=height)
 
 
-def sprite_bars(df: pd.DataFrame, label: str, value: str, sort: list, color, text: str, height_per_row: int = 30,
-                image: str | None = None, tooltip=None, domain=None) -> alt.LayerChart:
-    """Horizontal bars, one row per thing, with an optional sprite/icon between the name
-    and the bar, and the value written at the end of each bar."""
-    y = alt.Y(f"{label}:N", sort=sort, title=None,
-              axis=alt.Axis(ticks=False, domain=False, labelPadding=38 if image else 6, labelFontSize=13, labelLimit=180,
-                                minExtent=230 if image else 0))
-    x = alt.X(f"{value}:Q", title=None, axis=None, scale=alt.Scale(domain=domain) if domain else alt.Undefined)
-    base = alt.Chart(df).encode(y=y)
-    bars = base.mark_bar(cornerRadiusEnd=4, height=max(height_per_row - 10, 8)).encode(x=x, color=color, tooltip=tooltip or alt.Undefined)
-    labels = base.mark_text(align="left", dx=6, fontSize=12, color=MUTED).encode(x=x, text=f"{text}:N")
-    layers = [bars, labels]
-    if image:
-        layers.append(base.mark_image(width=30, height=30).encode(url=f"{image}:N", x=alt.value(-18)))
-    return alt.layer(*layers).properties(height=height_per_row * len(sort))
+# --- HTML pieces ----------------------------------------------------------------------
+# Lists that mix sprites, names, bars and numbers are plain HTML rows rather than charts:
+# they line up better, wrap on phones, and every Pokémon can be a link. Every name goes
+# through esc(); the numbers are formatted here, so nothing raw reaches the page.
+
+def esc(text) -> str:
+    return html.escape(str(text), quote=True)
+
+
+def bar(share: float, top: float, color: str = BLUE) -> str:
+    width = 0 if not top else max(min(share / top, 1), 0) * 100
+    return f'<div class="dm-track"><i style="width:{width:.1f}%;background:{color}"></i></div>'
+
+
+def change_text(change, suffix: str = " pp") -> str:
+    """'+4.2 pp' in blue or red with an arrow; a dash when there is nothing to compare."""
+    if change is None or pd.isna(change):
+        return '<span class="dm-flat">–</span>'
+    if abs(change) < 0.0005:
+        return f'<span class="dm-flat">0.0{suffix}</span>'
+    return f'<span class="{"dm-up" if change > 0 else "dm-down"}">{"▲" if change > 0 else "▼"} {abs(change) * 100:.1f}{suffix}</span>'
+
+
+def places_text(places, missing: str = "–") -> str:
+    if pd.isna(places):
+        return f'<span class="dm-flat">{missing}</span>'
+    if places == 0:
+        return '<span class="dm-flat">–</span>'
+    return f'<span class="{"dm-up" if places > 0 else "dm-down"}">{"▲" if places > 0 else "▼"} {abs(int(places))}</span>'
+
+
+def sparkline(values: list, width: int = 88, height: int = 24) -> str:
+    """A tiny line of the last year, on its own scale (shape, not size), ending in a dot."""
+    if len(values) < 2:
+        return ""
+    low, high = min(values), max(values)
+    span = (high - low) or 1
+    step = (width - 8) / (len(values) - 1)
+    points = [(3 + i * step, height - 4 - (v - low) / span * (height - 8)) for i, v in enumerate(values)]
+    path = " ".join(f"{x:.1f},{y:.1f}" for x, y in points)
+    x, y = points[-1]
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}"><polyline points="{path}" fill="none" '
+        f'stroke="#8a93a3" stroke-width="1.5" stroke-linejoin="round"/><circle cx="{x:.1f}" cy="{y:.1f}" r="3" fill="{BLUE}"/></svg>'
+    )
+    # As an image: Streamlit strips inline <svg> from st.html.
+    return f'<img src="data:image/svg+xml;base64,{base64.b64encode(svg.encode()).decode()}" alt="past year">'
+
+
+def tint(types) -> str:
+    """A soft background in the Pokémon's type colours."""
+    colors = [TYPE_COLORS[t] for t in types if t in TYPE_COLORS] or ["#8a93a3"]
+    return f"background:linear-gradient(115deg, {colors[0]}2e, {colors[-1]}14 55%, #ffffff 90%), #fff"
+
+
+def mon_link(fmt: str, cutoff: int, mon: str, inner: str) -> str:
+    # Relative, so it also works where the app isn't served from the site root.
+    return f'<a class="dm-link" href="./?{esc(urlencode({"format": fmt, "cutoff": cutoff, "pokemon": mon}))}">{inner}</a>'
+
+
+def heading(title: str, sub: str = "") -> str:
+    return f'<div class="dm-h">{esc(title)}</div><div class="dm-sub">{esc(sub)}</div>'
+
+
+# --- Data for the new sections --------------------------------------------------------
+
+@st.cache_data
+def set_snapshot(category: str, fmt: str, cutoff: int, mon: str, now, then) -> pd.DataFrame:
+    """Each thing's share in two months. `then` is empty (NaN) if the category has no data
+    at all in that month, and 0 if it has data but this thing wasn't used."""
+    cfg = CATEGORIES[category]
+    extra = {"Moves": "move_type", "Abilities": "ability_short_effect"}.get(category, "null")
+    df = query(
+        f"""
+        select {cfg['name']} as thing, any_value({cfg['image'] or 'null'}) as image, any_value({extra}) as extra,
+               coalesce(max({cfg['value']}) filter (where month = ?), 0) as now,
+               max({cfg['value']}) filter (where month = ?) as before
+        from presentation.{cfg['table']}
+        where format = ? and cutoff = ? and smogon_pokemon = ? and month in (?, ?)
+        group by thing order by now desc, thing
+        """,
+        [now, then, fmt, cutoff, mon, now, then],
+    )
+    if df["before"].notna().any():
+        df["before"] = df["before"].fillna(0)
+    df["change"] = df["now"] - df["before"].astype(float)
+    df["label"] = df["thing"].map(pretty)
+    return df
+
+
+EV_NAMES = {"ev_hp": "HP", "ev_atk": "Atk", "ev_def": "Def", "ev_spa": "SpA", "ev_spd": "SpD", "ev_spe": "Spe"}
+
+
+@st.cache_data
+def spreads(fmt: str, cutoff: int, mon: str, month) -> pd.DataFrame:
+    """Most common nature + EV spreads. dbt has already set leftover points to 0 and merged
+    the spreads that only differed there."""
+    df = query(
+        """
+        select nature_name, ev_hp, ev_atk, ev_def, ev_spa, ev_spd, ev_spe, usage_share as share
+        from presentation.rpt_pokemon_spreads_monthly
+        where format = ? and cutoff = ? and month = ? and smogon_pokemon = ?
+        order by spread_rank
+        """,
+        [fmt, cutoff, month, mon],
+    )
+    df["label"] = [
+        f"{pretty(r.nature_name)} · "
+        + (" / ".join(f"{getattr(r, c)} {n}" for c, n in EV_NAMES.items() if getattr(r, c)) or "no investment")
+        for r in df.itertuples()
+    ]
+    return df
+
+
+@st.cache_data
+def type_matchups(types: tuple) -> dict:
+    """Damage multiplier of every attacking type against this typing (abilities ignored)."""
+    df = query(
+        """
+        select attacking_type, product(damage_multiplier::double) as multiplier
+        from presentation.rpt_type_matchups where list_contains(?, defending_type) group by attacking_type
+        """,
+        [list(types)],
+    )
+    return dict(zip(df["attacking_type"], df["multiplier"]))
+
+
+@st.cache_data
+def usage_elsewhere(fmt: str, mon: str, month) -> pd.DataFrame:
+    """Usage in every other format that month, at each format's second-highest cutoff."""
+    return query(
+        """
+        with cutoffs as (
+            select format, list(distinct cutoff order by cutoff desc) as c
+            from presentation.rpt_format_usage_monthly where month = ? group by format
+        )
+        select u.format, u.cutoff, u.usage_rate, u.usage_rank
+        from presentation.rpt_format_usage_monthly u join cutoffs on cutoffs.format = u.format and u.cutoff = coalesce(c[2], c[1])
+        where u.month = ? and u.smogon_pokemon = ? and u.format <> ? and u.usage_rate >= 0.001
+        order by u.usage_rate desc
+        """,
+        [month, month, mon, fmt],
+    )
+
+
+@st.cache_data
+def partners(fmt: str, cutoff: int, mon: str, month) -> pd.DataFrame:
+    """This month's teammates, with how much more often than chance they appear together."""
+    return query(
+        """
+        select t.smogon_teammate as mon, t.teammate_name as name, t.teammate_sprite_url as image, t.usage_share as share,
+               t.usage_share / u.usage_rate as lift
+        from presentation.rpt_pokemon_teammates_monthly t
+        join presentation.rpt_format_usage_monthly u
+          on u.format = t.format and u.cutoff = t.cutoff and u.month = t.month and u.smogon_pokemon = t.smogon_teammate
+        where t.format = ? and t.cutoff = ? and t.month = ? and t.smogon_pokemon = ?
+        order by t.usage_share desc limit 6
+        """,
+        [fmt, cutoff, month, mon],
+    )
+
+
+@st.cache_data
+def threats(fmt: str, cutoff: int, mon: str, month) -> pd.DataFrame:
+    return query(
+        """
+        select smogon_counter as mon, counter_name as name, counter_sprite_url as image, ko_or_switch_rate as share, matchups
+        from presentation.rpt_pokemon_checks_counters_monthly
+        where format = ? and cutoff = ? and month = ? and smogon_pokemon = ?
+        order by counter_rank limit 6
+        """,
+        [fmt, cutoff, month, mon],
+    )
+
+
+@st.cache_data
+def format_trend(fmt: str, cutoff: int) -> pd.DataFrame:
+    """Battles and diversity per month. Diversity is the effective number of Pokémon: how
+    many equally popular ones would give the same spread of usage (inverse Simpson index)."""
+    return query(
+        """
+        select month, any_value(num_battles) as battles, power(sum(usage_rate), 2) / sum(power(usage_rate, 2)) as diversity,
+               sum(usage_rate) filter (where usage_rank <= 6) / 6 as top6, count(*) filter (where usage_rate >= ?) as common
+        from presentation.rpt_format_usage_monthly where format = ? and cutoff = ?
+        group by month order by month
+        """,
+        [OU_LINE, fmt, cutoff],
+    )
+
+
+@st.cache_data
+def elite_picks(fmt: str, top: int, month) -> pd.DataFrame:
+    """Usage among all players (cutoff 0) next to the top cutoff."""
+    return with_pretty_names(query(
+        """
+        select smogon_pokemon, any_value(display_name) as display_name, any_value(sprite_url) as sprite_url,
+               coalesce(max(usage_rate) filter (where cutoff = 0), 0) as everyone,
+               coalesce(max(usage_rate) filter (where cutoff = ?), 0) as elite
+        from presentation.rpt_format_usage_monthly
+        where format = ? and month = ? and cutoff in (0, ?)
+        group by smogon_pokemon order by elite - everyone desc
+        """,
+        [top, fmt, month, top],
+    ))
+
+
+@st.cache_data
+def duos(fmt: str, cutoff: int, month) -> pd.DataFrame:
+    """Pairs on at least 3% of teams, by how much more often than chance they appear
+    together. Each pair is stored under both Pokémon, so keep one row per pair."""
+    return query(
+        """
+        with u as (
+            select smogon_pokemon, usage_rate from presentation.rpt_format_usage_monthly
+            where format = ? and cutoff = ? and month = ?
+        ),
+        pairs as (
+            select least(t.smogon_pokemon, t.smogon_teammate) as a, greatest(t.smogon_pokemon, t.smogon_teammate) as b,
+                   avg(t.pokemon_usage_rate * t.usage_share) as together, avg(t.usage_share / u.usage_rate) as lift
+            from presentation.rpt_pokemon_teammates_monthly t join u on u.smogon_pokemon = t.smogon_teammate
+            where t.format = ? and t.cutoff = ? and t.month = ?
+            group by a, b having together >= 0.03
+        )
+        select p.*, x.display_name as name_a, x.sprite_url as image_a, y.display_name as name_b, y.sprite_url as image_b
+        from pairs p
+        join presentation.rpt_pokemon x on x.smogon_pokemon = p.a
+        join presentation.rpt_pokemon y on y.smogon_pokemon = p.b
+        order by lift desc limit 8
+        """,
+        [fmt, cutoff, month, fmt, cutoff, month],
+    )
+
+
+@st.cache_data
+def base_speeds(mons: tuple) -> dict:
+    df = query("select smogon_pokemon, speed from presentation.rpt_pokemon where list_contains(?, smogon_pokemon)", [list(mons)])
+    return dict(zip(df["smogon_pokemon"], df["speed"]))
 
 
 # --- Pokémon page ---------------------------------------------------------------------
@@ -427,18 +718,217 @@ def sprite_bars(df: pd.DataFrame, label: str, value: str, sort: list, color, tex
 SHOW_SLUGS = {name: name.split()[0].lower() for name in CATEGORIES}  # "Tera types" -> "tera"
 
 
-def base_stats_chart(info: dict) -> alt.LayerChart:
-    df = pd.DataFrame({"stat": list(STATS.values()), "value": [int(info[c]) for c in STATS], "max": 255})
-    base = alt.Chart(df).encode(
-        y=alt.Y("stat:N", sort=list(STATS.values()), title=None,
-                axis=alt.Axis(ticks=False, domain=False, labelFontSize=12, labelColor=MUTED, labelPadding=6)),
-        x=alt.X("value:Q", scale=alt.Scale(domain=[0, 255]), axis=None),
+def hero(info: dict, label: str, fmt: str, cutoff: int, latest, change, places, peak) -> str:
+    types = [t for t in (info.get("type_1"), info.get("type_2")) if isinstance(t, str)]
+    stats = "".join(
+        f'<div class="dm-stat"><span>{name}</span><b class="dm-num dm-r">{int(info[c])}</b>{bar(info[c], 200, TYPE_COLORS.get(types[0], BLUE))}</div>'
+        for c, name in STATS.items()
+    ) if info else ""
+    matchups = type_matchups(tuple(types)) if types else {}
+
+    def chips(test) -> str:
+        return "".join(
+            f'<span class="dm-badge s" style="{badge_style(t)};margin:0 4px 4px 0">{t.capitalize()}{"" if m in (2, 0.5, 0) else " ×4" if m > 1 else " ×¼"}</span>'
+            for t, m in sorted(matchups.items(), key=lambda i: -abs(i[1] - 1)) if test(m)
+        )
+
+    rows = [("Weak to", chips(lambda m: m > 1)), ("Resists", chips(lambda m: 0 < m < 1)), ("Immune to", chips(lambda m: m == 0))]
+    defence = "".join(
+        f'<div style="display:grid;grid-template-columns:78px 1fr;margin-top:3px"><span style="font-size:.8rem;color:{MUTED}">{k}</span><div>{v}</div></div>'
+        for k, v in rows if v
     )
-    # A faint full-length track behind each bar shows how far each stat could go (255 = max).
-    track = base.mark_bar(cornerRadius=4, height=12, color="#eef2f7").encode(x=alt.X("max:Q", scale=alt.Scale(domain=[0, 255]), axis=None))
-    bars = base.mark_bar(cornerRadiusEnd=4, height=12, color=BLUE).encode(tooltip=["stat:N", "value:Q"])
-    text = base.mark_text(align="left", dx=6, fontSize=12, fontWeight=600, color=INK).encode(text="value:Q")
-    return alt.layer(track, bars, text).properties(height=168)
+    art = f'<img class="art" src="{esc(info["artwork_url"])}" alt="">' if info.get("artwork_url") else "<div></div>"
+    return (
+        f'<div class="dm-hero" style="{tint(types)}">{art}<div>'
+        f'<div class="dm-eyebrow">{format_label(fmt)} · {cutoff_words(cutoff)} · {latest["month"]:%b %Y}</div>'
+        f'<div class="dm-name">{esc(label)}</div>{type_badges(types)}'
+        f'<div class="dm-kpis"><div class="dm-kpi"><span>On teams</span><b>{latest["usage_rate"]:.1%}</b>{change_text(change)} <span>vs last month</span></div>'
+        f'<div class="dm-kpi"><span>Usage rank</span><b>#{int(latest["usage_rank"])}</b>{places_text(places)} <span>vs last month</span></div>'
+        f'<div class="dm-kpi"><span>Peak</span><b>{peak["usage_rate"]:.1%}</b><span>{peak["month"]:%b %Y}</span></div></div></div>'
+        f'<div>{f"""<div class="dm-eyebrow" style="margin-bottom:4px">Base stats · {int(info["base_stat_total"])} total</div>""" if info else ""}'
+        f'{stats}<div style="height:8px"></div>{defence}</div></div>'
+    )
+
+
+def move_rows(df: pd.DataFrame) -> str:
+    return "".join(
+        f'<div class="dm-row dm-move"><span class="dm-nm">{esc(r.label)}</span>'
+        f'<span>{f"""<span class="dm-badge s" style="{badge_style(r.extra)}">{r.extra.capitalize()}</span>""" if isinstance(r.extra, str) else ""}</span>'
+        f'<div class="wide">{bar(r.now, 1, TYPE_COLORS.get(r.extra, BLUE))}</div>'
+        f'<b class="dm-r dm-num">{r.now:.0%}</b><span class="dm-r dm-num">{change_text(r.change, "")}</span></div>'
+        for r in df.itertuples()
+    )
+
+
+def pick_rows(title: str, df: pd.DataFrame, kind: str = "") -> str:
+    rows = ""
+    for r in df.itertuples():
+        icon = ""
+        if kind == "tera":
+            icon = f'<span class="dm-key" style="width:16px;height:16px;margin:0 6px;background:{TYPE_COLORS.get(r.thing, "#40b5a5")}"></span>'
+        elif isinstance(r.image, str):
+            icon = f'<img src="{esc(r.image)}" alt="">'
+        tip = f' title="{esc(r.extra)}"' if isinstance(r.extra, str) else ""
+        columns = "" if icon else ' style="grid-template-columns:1fr 48px 64px"'
+        rows += (
+            f'<div class="dm-row dm-pick"{columns}{tip}>{icon}<span class="dm-nm">{esc(r.label)}</span>'
+            f'<b class="dm-r dm-num">{r.now:.0%}</b><span class="dm-r dm-num">{change_text(r.change, "")}</span></div>'
+        )
+    return f'<div class="dm-eyebrow" style="margin-bottom:2px">{title}</div><div style="margin-bottom:16px">{rows}</div>'
+
+
+def set_section(mon_label: str, fmt: str, cutoff: int, mon: str, now, then) -> None:
+    """The set right now, then what changed most since `then`."""
+    snaps = {c: set_snapshot(c, fmt, cutoff, mon, now, then) for c in ("Moves", "Items", "Abilities", "Tera types")}
+    compare = f" Arrows: change since {then:%b %Y}, in percentage points." if then != now else ""
+
+    def used(category: str, n: int) -> pd.DataFrame:
+        df = snaps[category]
+        return df[df["now"] >= 0.005].head(n)
+
+    with st.container(border=True, key="card_set"):
+        st.html(heading(f"The {mon_label} set, {now:%B %Y}", f"Share of {mon_label}'s teams running each option.{compare}"))
+        left, right = st.columns([1.25, 1], gap="large")
+        with left:
+            st.html('<div class="dm-eyebrow">Moves (four per set)</div>' + move_rows(used("Moves", 10)))
+            ev = spreads(fmt, cutoff, mon, now).head(4)
+            if not ev.empty:
+                points = "Stat Points" if fmt.startswith("gen9champions") else "EVs"
+                st.html(
+                    f'<div class="dm-eyebrow" style="margin-top:10px">Nature and {points}</div>'
+                    + "".join(
+                        f'<div class="dm-row" style="grid-template-columns:1fr 48px 72px"><span class="dm-nm" style="white-space:normal">{esc(r.label)}</span>'
+                        f'<b class="dm-r dm-num">{r.share:.0%}</b><span></span></div>' for r in ev.itertuples()
+                    )
+                )
+        with right:
+            body = pick_rows("Item", used("Items", 5)) + pick_rows("Ability", used("Abilities", 3))
+            if not used("Tera types", 1).empty:
+                body += pick_rows("Tera type", used("Tera types", 4), "tera")
+            st.html(body)
+
+    if then == now:
+        return
+    changes = pd.concat([df.assign(kind=CATEGORIES[c]["singular"]) for c, df in snaps.items()], ignore_index=True)
+    changes = changes[changes["change"].abs() >= 0.05]
+    changes = changes.loc[changes["change"].abs().sort_values(ascending=False).index].head(5)
+    with st.container(border=True, key="card_changes"):
+        st.html(heading("What changed", f"The biggest shifts in the set between {then:%B %Y} and {now:%B %Y}."))
+        if changes.empty:
+            st.caption("Nothing moved by 5 points or more: the set is stable.")
+        else:
+            st.html('<div class="dm-grid">' + "".join(
+                f'<div class="dm-tile"><span class="dm-eyebrow">{r.kind}</span><b>{esc(r.label)}</b>'
+                f'<span class="dm-num">{r.before:.0%} → {r.now:.0%}</span> &nbsp;{change_text(r.change, "")}</div>'
+                for r in changes.itertuples()
+            ) + "</div>")
+
+
+def partner_section(mon_label: str, fmt: str, cutoff: int, mon: str, now) -> None:
+    left, right = st.columns(2, gap="medium")
+    with left, st.container(border=True, key="card_partners", height="stretch"):
+        st.html(heading("Best partners", f"Share of {mon_label}'s teams with each partner. ×2 means twice as often as its usage alone predicts."))
+        df = partners(fmt, cutoff, mon, now)
+        st.html("".join(
+            f'<div class="dm-row dm-partner"><img src="{esc(r.image)}" alt="">{mon_link(fmt, cutoff, r.mon, f"""<span class="dm-nm">{esc(pretty(r.name))}</span>""")}'
+            f'<div class="wide">{bar(r.share, 1)}</div><b class="dm-r dm-num">{r.share:.0%}</b><span class="dm-r dm-num dm-flat">×{r.lift:.1f}</span></div>'
+            for r in df.itertuples()
+        ) or f'<div class="dm-sub">No teammate data for {now:%b %Y}.</div>')
+    with right, st.container(border=True, key="card_threats", height="stretch"):
+        st.html(heading("Biggest threats", f"How often each one KOs {mon_label} or forces it out when they meet. In Smogon's order, which favours large samples."))
+        df = threats(fmt, cutoff, mon, now)
+        st.html("".join(
+            f'<div class="dm-row dm-partner"><img src="{esc(r.image)}" alt="">{mon_link(fmt, cutoff, r.mon, f"""<span class="dm-nm">{esc(pretty(r.name))}</span>""")}'
+            f'<div class="wide">{bar(r.share, 1, RED)}</div><b class="dm-r dm-num">{r.share:.0%}</b><span class="dm-r dm-num dm-flat">{r.matchups:,.0f} matchups</span></div>'
+            for r in df.itertuples()
+        ) or f'<div class="dm-sub">Smogon has no checks and counters for this Pokémon in {now:%b %Y}.</div>')
+
+
+def pokemon_page() -> None:
+    st.html(CSS)
+    url = st.query_params
+    title, c1, c2, c3 = st.columns([2.1, 1.5, 1.1, 1.7], vertical_alignment="bottom")
+    with title:
+        masthead("How Pokémon sets change, month by month")
+    fmt, cutoff = pick_format_and_cutoff(c1, c2)
+    mons = pokemon_options(fmt, cutoff)
+    with c3:
+        default_mon = "dragonite" if "dragonite" in set(mons["smogon_pokemon"]) else mons["smogon_pokemon"].iloc[0]
+        mon = st.selectbox(
+            "Pokémon",
+            mons["smogon_pokemon"],
+            index=index_of(mons["smogon_pokemon"], url.get("pokemon"), index_of(mons["smogon_pokemon"], default_mon, 0)),
+            format_func=dict(zip(mons["smogon_pokemon"], mons["label"])).get,
+            help="Sorted by peak usage in this format. Type to search.",
+        )
+    mon_label = mons.loc[mons["smogon_pokemon"] == mon, "label"].iloc[0]
+
+    # --- Who it is, what it runs now, and what changed ---
+    all_cutoffs = usage_by_cutoff(fmt, mon)
+    usage = all_cutoffs[all_cutoffs["cutoff"] == cutoff]
+    latest = usage.iloc[-1]
+    now = latest["month"]
+    before = usage[usage["month"] == now - pd.DateOffset(months=1)]
+    st.html(hero(
+        pokemon_info(mon), mon_label, fmt, cutoff, latest,
+        latest["usage_rate"] - before["usage_rate"].iloc[0] if not before.empty else None,
+        before["usage_rank"].iloc[0] - latest["usage_rank"] if not before.empty else float("nan"),
+        usage.loc[usage["usage_rate"].idxmax()],
+    ))
+    last_month = months_for(fmt, cutoff)[-1]
+    if now < last_month:
+        st.info(f"{mon_label} was last seen here in {now:%B %Y}, so that is the month shown (the latest data is {last_month:%B %Y}).")
+    if latest["usage_rate"] < LOW_USAGE:
+        st.warning(
+            f"{mon_label} is on under {LOW_USAGE:.0%} of {format_label(fmt)} teams, so the shares below come from few "
+            "teams and jump around. Try a lower cutoff or another format."
+        )
+    # A year earlier, or the first month it has if its history is shorter.
+    older = usage[usage["month"] <= now - pd.DateOffset(months=12)]
+    then = older["month"].iloc[-1] if not older.empty else usage["month"].iloc[0]
+    set_section(mon_label, fmt, cutoff, mon, now, then)
+    partner_section(mon_label, fmt, cutoff, mon, now)
+
+    # --- History: the filters that only matter here sit here ---
+    with st.container(border=True, key="card_history"):
+        st.html(heading(f"How the {mon_label} set got here", "Pick a part of the set and follow it month by month."))
+        category = st.segmented_control(
+            "Show", list(CATEGORIES), default=list(CATEGORIES)[index_of(SHOW_SLUGS.values(), url.get("show"), 0)],
+            required=True, label_visibility="collapsed",
+        )
+        months = months_for(fmt, cutoff)
+        c5, c6 = st.columns([3.4, 1], gap="large")
+        with c5:
+            if len(months) > 1:
+                start, end = st.select_slider(
+                    "Months", options=months, value=(months[0], months[-1]), format_func=lambda m: m.strftime("%b %Y")
+                )
+            else:
+                start = end = months[0]
+        with c6:
+            top_n = st.slider(
+                "Top N", 1, len(PALETTE),
+                int(url["top"]) if url.get("top", "").isdigit() and 1 <= int(url["top"]) <= len(PALETTE) else len(PALETTE),
+                help=(
+                    "Shows the N with the highest peak share in the range, so something big for only a few months "
+                    "still shows up. Checks and counters: the N with the best average score over the range."
+                ),
+            )
+        st.query_params.update(format=fmt, cutoff=str(cutoff), pokemon=mon, show=SHOW_SLUGS[category], top=str(top_n))
+        history_section(mon_label, category, fmt, cutoff, mon, start, end, top_n, usage["month"].iloc[0])
+
+    left, right = st.columns([2.2, 1], gap="medium")
+    with left, st.container(border=True, key="card_usage", height="stretch"):
+        usage_section(mon_label, all_cutoffs, cutoff, start, end)
+    with right, st.container(border=True, key="card_elsewhere", height="stretch"):
+        st.html(heading("In other formats", f"Usage in {now:%B %Y}, at each format's second-highest cutoff."))
+        other = usage_elsewhere(fmt, mon, now)
+        st.html("".join(
+            f'<div class="dm-row" style="grid-template-columns:minmax(0,1fr) 48px 44px">'
+            f'<a class="dm-link" href="./?{esc(urlencode({"format": r.format, "cutoff": r.cutoff, "pokemon": mon}))}"><span class="dm-nm" style="white-space:normal">{format_label(r.format)}</span></a>'
+            f'<b class="dm-r dm-num">{r.usage_rate:.1%}</b><span class="dm-r dm-num dm-flat">#{int(r.usage_rank)}</span></div>'
+            for r in other.itertuples()
+        ) or '<div class="dm-sub">Not used anywhere else that month (at least 0.1% of teams).</div>')
 
 
 def small_multiples(hist: pd.DataFrame, order: list, category: str) -> alt.FacetChart:
@@ -453,7 +943,7 @@ def small_multiples(hist: pd.DataFrame, order: list, category: str) -> alt.Facet
     # One row per panel carries its sprite/icon (drawn once, not once per month).
     panels["icon"] = panels["own"] & ~panels.duplicated(["panel", "own"])
     columns = min(len(order), 4)
-    width = int(1040 / columns) - 46
+    width = int(1124 / columns) - 46
     color = alt.Color("label:N", title=None, scale=alt.Scale(domain=order, range=PALETTE[: len(order)]), legend=None)
 
     hover = alt.selection_point(fields=["month"], nearest=True, on="pointerover", empty=False)
@@ -541,106 +1031,8 @@ def cutoff_label(c: int, cutoffs: list) -> str:
     return f"{c}+ (top of ladder)" if c == cutoffs[-1] else f"{c}+"
 
 
-def pokemon_page() -> None:
-    st.markdown(CSS, unsafe_allow_html=True)
-    masthead("How competitive Pokémon sets change over time, from Smogon's monthly usage stats (Pokémon Showdown ladder).")
+def history_section(mon_label: str, category: str, fmt: str, cutoff: int, mon: str, start, end, top_n: int, mon_first) -> None:
     url = st.query_params
-
-    # Filters live in one row above the charts so the chart's context is always in view.
-    with st.container(border=True):
-        c1, c2, c3 = st.columns([2, 1.2, 2.4])
-        fmt, cutoff = pick_format_and_cutoff(c1, c2)
-        mons = pokemon_options(fmt, cutoff)
-        with c3:
-            default_mon = "dragonite" if "dragonite" in set(mons["smogon_pokemon"]) else mons["smogon_pokemon"].iloc[0]
-            mon = st.selectbox(
-                "Pokémon",
-                mons["smogon_pokemon"],
-                index=index_of(mons["smogon_pokemon"], url.get("pokemon"), index_of(mons["smogon_pokemon"], default_mon, 0)),
-                format_func=dict(zip(mons["smogon_pokemon"], mons["label"])).get,
-                help="Sorted by peak usage in this format. Type to search.",
-            )
-        months = months_for(fmt, cutoff)
-        c5, c6 = st.columns([3.4, 1])
-        with c5:
-            if len(months) > 1:
-                start, end = st.select_slider(
-                    "Months", options=months, value=(months[0], months[-1]), format_func=lambda m: m.strftime("%b %Y")
-                )
-            else:
-                start = end = months[0]
-        with c6:
-            top_n = st.slider(
-                "Top N",
-                1,
-                len(PALETTE),
-                int(url["top"]) if url.get("top", "").isdigit() and 1 <= int(url["top"]) <= len(PALETTE) else len(PALETTE),
-                help=(
-                    "Shows the N with the highest peak share in the range, so something big for only a few months "
-                    "still shows up. Checks and counters: the N with the best average score over the range."
-                ),
-            )
-    mon_label = mons.loc[mons["smogon_pokemon"] == mon, "label"].iloc[0]
-
-    # --- Header: who it is and how much it's used ---
-    all_cutoffs = usage_by_cutoff(fmt, mon)
-    usage = all_cutoffs[all_cutoffs["cutoff"] == cutoff]
-    usage_in_range = usage[(usage["month"] >= start) & (usage["month"] <= end)]
-    if usage_in_range.empty:
-        st.info(f"{mon_label} has no {format_label(fmt)} data between {start:%b %Y} and {end:%b %Y}.")
-        return
-    latest = usage_in_range.iloc[-1]
-    before = usage[usage["month"] == latest["month"] - pd.DateOffset(months=1)]
-    peak = usage_in_range.loc[usage_in_range["usage_rate"].idxmax()]
-    info = pokemon_info(mon)
-
-    with st.container(border=True):
-        art, who, stats = st.columns([1, 2.3, 1.7], vertical_alignment="center", gap="medium")
-        with art:
-            if info.get("artwork_url"):
-                st.image(info["artwork_url"], width=170)
-        with who:
-            st.markdown(
-                f'<div class="dm-eyebrow">{format_label(fmt)} · rating cutoff {cutoff}</div>'
-                f'<div class="dm-name">{mon_label}</div>{type_badges([info.get("type_1"), info.get("type_2")])}',
-                unsafe_allow_html=True,
-            )
-            m1, m2, m3 = st.columns(3)
-            change = latest["usage_rate"] - before["usage_rate"].iloc[0] if not before.empty else None
-            m1.metric(
-                f"Usage, {latest['month']:%b %Y}", f"{latest['usage_rate']:.1%}",
-                delta=pp(change) if change is not None else None,
-                delta_color="off" if change is not None and abs(change) < 0.0005 else "normal",
-                delta_arrow="off" if change is not None and abs(change) < 0.0005 else "auto",
-                chart_data=usage_in_range["usage_rate"].tolist(), chart_type="area",
-                help="Share of all teams with this Pokémon. The change is from the month before.",
-            )
-            m2.metric(
-                "Usage rank", f"#{int(latest['usage_rank'])}",
-                delta=f"{int(before['usage_rank'].iloc[0] - latest['usage_rank']):+d}" if not before.empty else None,
-                help="Places gained (+) or lost (−) since the month before.",
-            )
-            m3.metric(f"Peak, {peak['month']:%b %Y}", f"{peak['usage_rate']:.1%}", help="Highest usage in the selected months.")
-        with stats:
-            if info:
-                st.markdown(f'<div class="dm-eyebrow">Base stats · total {int(info["base_stat_total"])}</div>', unsafe_allow_html=True)
-                st.altair_chart(base_stats_chart(info), width="stretch")
-
-    if usage_in_range["usage_rate"].median() < LOW_USAGE:
-        st.warning(
-            f"{mon_label} is rare in {format_label(fmt)} (usually under {LOW_USAGE:.0%} of teams), "
-            "so the shares below come from few teams and jump around. Try a lower cutoff or "
-            "another format."
-        )
-
-    # --- What it runs ---
-    st.subheader(f"What {mon_label} runs")
-    category = st.segmented_control(
-        "Show", list(CATEGORIES), default=list(CATEGORIES)[index_of(SHOW_SLUGS.values(), url.get("show"), 0)],
-        required=True, label_visibility="collapsed",
-    )
-    st.query_params.update(format=fmt, cutoff=str(cutoff), pokemon=mon, show=SHOW_SLUGS[category], top=str(top_n))
-
     hist = category_history(category, fmt, cutoff, mon, start, end, top_n)
     if hist.empty:
         if category == "Tera types" and fmt.startswith("gen9champions"):
@@ -654,7 +1046,7 @@ def pokemon_page() -> None:
         order = hist.groupby("label")["pick_score"].max().sort_values(ascending=False).index.tolist()
         st.caption(CATEGORY_NOTES[category])
         first_month = hist["month"].min()
-        if first_month > usage_in_range["month"].min():
+        if first_month > max(start, mon_first):
             st.caption(f"No {category.lower()} data for {mon_label} before {first_month:%b %Y}.")
 
         over_time, snapshot, table_tab = st.tabs(["Over time", "First vs last month", "Table"])
@@ -703,18 +1095,22 @@ def pokemon_page() -> None:
                 },
             )
 
-    # --- Usage over time, at this cutoff or all of them ---
-    st.subheader(f"{mon_label} usage over time")
+
+def usage_section(mon_label: str, all_cutoffs: pd.DataFrame, cutoff: int, start, end) -> None:
+    usage = all_cutoffs[(all_cutoffs["cutoff"] == cutoff) & all_cutoffs["month"].between(start, end)]
+    st.html(heading(f"{mon_label} usage over time", "Share of all teams with this Pokémon. Big jumps usually mean a tier or ban change, not a trend."))
     by_cutoff = st.segmented_control(
         "Usage view", ["This cutoff", "All cutoffs"], default="This cutoff", required=True, label_visibility="collapsed",
         help="All cutoffs: do strong players use it more or less than everyone else?",
     )
-    st.caption("Share of all teams with this Pokémon. Big jumps usually mean a tier or ban change, not a trend.")
+    x_month = X_MONTH
+    if usage["month"].nunique() <= 6:
+        x_month = alt.X("month:T", title=None, axis=alt.Axis(format="%b %Y", grid=False, labelFlush=True, values=[alt.DateTime(year=m.year, month=m.month, date=1) for m in usage["month"]]))
     if by_cutoff == "This cutoff":
         chart = (
-            alt.Chart(usage_in_range)
+            alt.Chart(usage)
             .encode(
-                x=X_MONTH,
+                x=x_month,
                 y=alt.Y("usage_rate:Q", title="Usage", axis=alt.Axis(format="%", tickCount=5)),
                 tooltip=[
                     alt.Tooltip("month:T", title="Month", format="%b %Y"),
@@ -741,169 +1137,213 @@ def pokemon_page() -> None:
         st.caption("Darker = higher rating cutoff. The cutoff picked above is drawn thicker.")
 
 
+
 # --- Format overview page -------------------------------------------------------------
 
-def overview_page() -> None:
-    st.markdown(CSS, unsafe_allow_html=True)
-    masthead("A format at a glance: what's used most, and who's rising or falling.")
-    url = st.query_params
+def podium(now: pd.DataFrame, fmt: str, cutoff: int) -> str:
+    cards = ""
+    for r in now.head(3).itertuples():
+        types = [t for t in (r.type_1, r.type_2) if isinstance(t, str)]
+        cards += mon_link(fmt, cutoff, r.smogon_pokemon, (
+            f'<div class="dm-pod" style="{tint(types)}"><img src="{esc(pokemon_info(r.smogon_pokemon).get("artwork_url") or r.sprite_url)}" alt="">'
+            f'<div><div class="dm-eyebrow">#{r.usage_rank} most used</div><div class="dm-h dm-nm">{esc(r.display_name)}</div>'
+            f'<div class="big">{r.usage_rate:.1%}</div>{change_text(r.usage_rate_change)}</div></div>'
+        ))
+    return f'<div class="dm-podium">{cards}</div>'
 
-    with st.container(border=True):
-        c1, c2, c3 = st.columns([2, 1.2, 1.4])
-        fmt, cutoff = pick_format_and_cutoff(c1, c2)
-        months = months_for(fmt, cutoff)
-        wanted = pd.Timestamp(url["month"]) if re.fullmatch(r"\d{4}-\d{2}", url.get("month", "")) else None
-        with c3:
-            month = st.selectbox(
-                "Month", months[::-1], index=index_of(months[::-1], wanted, 0), format_func=lambda m: m.strftime("%B %Y")
-            )
+
+def ranking_rows(now: pd.DataFrame, trend: dict, fmt: str, cutoff: int, has_prev: bool) -> str:
+    top = now["usage_rate"].max()
+    return "".join(
+        f'<div class="dm-row dm-rank"><span class="dm-flat dm-num dm-r">{r.usage_rank}</span><img src="{esc(r.sprite_url)}" alt="">'
+        f'{mon_link(fmt, cutoff, r.smogon_pokemon, f"""<span class="dm-nm">{esc(r.display_name)}</span>""")}'
+        f'<div class="wide">{bar(r.usage_rate, top)}</div><b class="dm-r dm-num">{r.usage_rate:.1%}</b>'
+        f'<span class="wide">{sparkline(trend.get(r.smogon_pokemon, []))}</span>'
+        f'<span class="dm-r dm-num">{places_text(r.prev_month_usage_rank - r.usage_rank, "new" if has_prev else "–")}</span></div>'
+        for r in now.head(20).itertuples()
+    )
+
+
+def mover_rows(df: pd.DataFrame, fmt: str, cutoff: int) -> str:
+    return "".join(
+        f'<div class="dm-row dm-mover"><img src="{esc(r.sprite_url)}" alt="">{mon_link(fmt, cutoff, r.smogon_pokemon, f"""<span class="dm-nm">{esc(r.display_name)}</span>""")}'
+        f'<span class="dm-r dm-num dm-flat">{r.usage_rate_prev:.1%} → {r.usage_rate:.1%}</span><span class="dm-r dm-num">{change_text(r.change, "")}</span></div>'
+        for r in df.itertuples()
+    )
+
+
+def overview_page() -> None:
+    st.html(CSS)
+    url = st.query_params
+    title, c1, c2, c3 = st.columns([2.1, 1.5, 1.1, 1.3], vertical_alignment="bottom")
+    with title:
+        masthead("A format at a glance: who's on top, who's moving")
+    fmt, cutoff = pick_format_and_cutoff(c1, c2)
+    months = months_for(fmt, cutoff)
+    wanted = pd.Timestamp(url["month"]) if re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", url.get("month", "")) else None
+    with c3:
+        month = st.selectbox(
+            "Month", months[::-1], index=index_of(months[::-1], wanted, 0), format_func=lambda m: m.strftime("%B %Y")
+        )
     st.query_params.from_dict({"format": fmt, "cutoff": str(cutoff), "month": f"{month:%Y-%m}"})
 
     now = format_month(fmt, cutoff, month)
     prev_month = month - pd.DateOffset(months=1)
     has_prev = prev_month in set(months)
     prev = format_month(fmt, cutoff, prev_month) if has_prev else now.iloc[0:0]
+    year = [m for m in months if month - pd.DateOffset(months=12) <= m <= month]
 
     # Change in usage from last month, including Pokémon that weren't used in one of the two
     # months (0 there), among those on at least 1% of teams in either month.
-    moves = (
-        now[["smogon_pokemon", "display_name", "sprite_url", "usage_rate"]]
-        .merge(prev[["smogon_pokemon", "display_name", "sprite_url", "usage_rate"]], on="smogon_pokemon",
-               how="outer", suffixes=("", "_prev"))
-    )
+    columns = ["smogon_pokemon", "display_name", "sprite_url", "usage_rate"]
+    moves = now[columns].merge(prev[columns], on="smogon_pokemon", how="outer", suffixes=("", "_prev"))
     for col in ("display_name", "sprite_url"):
         moves[col] = moves[col].fillna(moves[f"{col}_prev"])
     moves[["usage_rate", "usage_rate_prev"]] = moves[["usage_rate", "usage_rate_prev"]].fillna(0)
     moves["change"] = moves["usage_rate"] - moves["usage_rate_prev"]
     moves = moves[moves[["usage_rate", "usage_rate_prev"]].max(axis=1) >= LOW_USAGE]
 
-    # --- Headline numbers ---
     battles = int(now["num_battles"].iloc[0])
+    if battles < FEW_BATTLES:
+        st.warning(f"Only {battles:,} battles were played in {format_label(fmt)} this month, so a few players can move every number below.")
+    st.html(podium(now, fmt, cutoff))
+
+    # --- Headline numbers ---
+    trend = format_trend(fmt, cutoff)
+    trend = trend[trend["month"].isin(year)]
+    last = trend.iloc[-1]
+    one_back = trend[trend["month"] == prev_month]
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric(
-        "Battles", f"{battles:,}", border=True,
-        delta=f"{battles / prev['num_battles'].iloc[0] - 1:+.0%}" if has_prev and not prev.empty else None,
-        help="Games played in the format this month (all ratings). The change is from the month before.",
-    )
-    k2.metric(
-        "Pokémon used", f"{len(now):,}", border=True,
-        delta=f"{len(now) - len(prev):+d}" if has_prev and not prev.empty else None, delta_color="off",
-        help="Pokémon on any team, weighted by this rating cutoff.",
-    )
-    top = now.iloc[0]
-    k3.metric(f"Most used: {top['display_name']}", f"{top['usage_rate']:.1%}", border=True, help="Share of all teams.")
-    if has_prev and not moves.empty:
-        riser = moves.loc[moves["change"].idxmax()]
-        k4.metric(f"Biggest riser: {riser['display_name']}", f"{riser['usage_rate']:.1%}", delta=pp(riser["change"]), border=True)
 
-    # --- Top 20 and movers ---
-    left, right = st.columns([1.15, 1], gap="large")
-    with left:
-        st.subheader(f"Top 20, {month:%B %Y}")
-        st.caption("Share of all teams with each Pokémon. A team has six, so shares add up to 600%.")
-        top20 = now.head(20).copy()
-        top20["name"] = [f"{r}. {n}" for r, n in zip(top20["usage_rank"], top20["display_name"])]
-        rank_change = top20["prev_month_usage_rank"] - top20["usage_rank"]
-        top20["text"] = [
-            f"{u:.1%}" + ("" if pd.isna(d) or d == 0 else f"   {'▲' if d > 0 else '▼'}{abs(int(d))}") + ("   new" if pd.isna(d) and has_prev else "")
-            for u, d in zip(top20["usage_rate"], rank_change)
-        ]
-        st.altair_chart(
-            sprite_bars(
-                top20, "name", "usage_rate", top20["name"].tolist(), alt.value(BLUE), "text", image="sprite_url",
-                domain=[0, float(top20["usage_rate"].max()) * 1.25],
-                tooltip=[alt.Tooltip("display_name:N", title="Pokémon"), alt.Tooltip("usage_rate:Q", title="Usage", format=".1%"),
-                         alt.Tooltip("usage_rank:Q", title="Rank"), alt.Tooltip("prev_month_usage_rank:Q", title="Rank last month")],
-            ),
-            width="stretch",
-        )
-        st.caption("▲▼ places gained or lost since the month before.")
-    with right:
-        st.subheader("Risers and fallers")
+    def tile(column, key: str, label: str, col: str, show, show_change, help_text: str) -> None:
+        """One number with its change since last month and its past year as a line."""
+        delta = show_change(last[col], one_back[col].iloc[0]) if not one_back.empty else None
+        with column, st.container(key=f"card_{key}"):
+            st.metric(label, show(last[col]), delta=delta, delta_color="off", border=True,
+                      delta_arrow="off" if delta and not delta.strip("+-0.% p") else "auto",
+                      chart_data=trend[col].tolist(), chart_type="line", help=f"{help_text} Line: the past year.")
+
+    tile(k1, "k1", "Battles", "battles", lambda v: f"{int(v):,}", lambda v, p: f"{v / p - 1:+.0%}",
+         "Games played this month, at all ratings.")
+    tile(k2, "k2", "Meta diversity", "diversity", lambda v: f"{v:.0f}", lambda v, p: f"{v - p:+.1f}",
+         "The effective number of Pokémon: how many equally popular ones would give the same spread of usage. "
+         "Higher means more variety; lower means a few dominate.")
+    tile(k3, "k3", "Slots held by the top 6", "top6", lambda v: f"{v:.0%}", lambda v, p: pp(v - p),
+         "Share of all team slots filled by the six most used Pokémon.")
+    tile(k4, "k4", "Pokémon in common use", "common", lambda v: f"{int(v)}", lambda v, p: f"{int(v - p):+d}",
+         f"Pokémon on at least {OU_LINE:.2%} of teams, the usage line Smogon uses for its tiers.")
+
+    # --- Ranking and movers ---
+    left, right = st.columns([1.45, 1], gap="medium")
+    with left, st.container(border=True, key="card_ranking", height="stretch"):
+        st.html(heading(f"Top 20, {month:%B %Y}", "Share of teams with each Pokémon, its past year (each line on its own scale), and places gained or lost since last month. Click a name to open it."))
+        hist = format_history(fmt, cutoff, year[0], month, tuple(now.head(20)["smogon_pokemon"]))
+        # A month with no row means it wasn't used: 0, not a gap.
+        wide = hist.pivot(index="month", columns="smogon_pokemon", values="usage_rate").reindex(year).fillna(0)
+        st.html(ranking_rows(now, {m: wide[m].tolist() for m in wide}, fmt, cutoff, has_prev))
+    with right, st.container(border=True, key="card_movers", height="stretch"):
         if not has_prev:
-            st.info("No data for the month before, so nothing to compare with.")
+            st.html(heading("Rising and falling", "No data for the month before, so nothing to compare with."))
         else:
-            st.caption(f"Change in usage since {prev_month:%B %Y}, in percentage points (pp). Pokémon on at least 1% of teams in either month.")
-            ups = moves[moves["change"] > 0].nlargest(8, "change")
-            downs = moves[moves["change"] < 0].nsmallest(8, "change")
-            movers = pd.concat([ups, downs.iloc[::-1]])
-            movers["direction"] = ["Rising" if c > 0 else "Falling" for c in movers["change"]]
-            movers["text"] = [f"{pp(c)}  ({p:.0%} → {u:.0%})" for c, p, u in zip(movers["change"], movers["usage_rate_prev"], movers["usage_rate"])]
-            span = float(movers["change"].abs().max())
-            y = alt.Y("display_name:N", sort=movers["display_name"].tolist(), title=None,
-                      axis=alt.Axis(ticks=False, domain=False, labelFontSize=13, labelPadding=38, labelLimit=180, minExtent=230))
-            base = alt.Chart(movers).encode(y=y)
-            x = alt.X("change:Q", title=None, scale=alt.Scale(domain=[-span, span]), axis=None)
-            color = alt.Color("direction:N", scale=alt.Scale(domain=["Rising", "Falling"], range=[RISE, FALL]),
-                              legend=alt.Legend(orient="top", title=None))
-            bars = base.mark_bar(cornerRadiusEnd=4, height=18).encode(
-                x=x, color=color,
-                tooltip=[alt.Tooltip("display_name:N", title="Pokémon"),
-                         alt.Tooltip("usage_rate_prev:Q", title=f"{prev_month:%b %Y}", format=".1%"),
-                         alt.Tooltip("usage_rate:Q", title=f"{month:%b %Y}", format=".1%")],
-            )
-            zero = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(color="#8a93a3").encode(x=alt.X("x:Q", scale=alt.Scale(domain=[-span, span]), axis=None))
-            icons = base.mark_image(width=30, height=30).encode(url="sprite_url:N", x=alt.value(-18))
-            height = 30 * len(movers)
-            # The numbers get their own column right of the bars, so they never run into
-            # the bars, the sprites or the edge, however long or short each bar is.
-            numbers = alt.Chart(movers).mark_text(fontSize=12, color=MUTED, align="left").encode(
-                y=alt.Y("display_name:N", sort=movers["display_name"].tolist(), axis=None), text="text:N", x=alt.value(0),
-            ).properties(width=150, height=height)
-            st.altair_chart(
-                alt.hconcat((zero + bars + icons).properties(width=150, height=height), numbers, spacing=12),
-                width="content",
+            st.html(
+                heading("Rising", f"Biggest gains since {prev_month:%B %Y}, in percentage points.")
+                + mover_rows(moves[moves["change"] > 0].nlargest(8, "change"), fmt, cutoff)
+                + '<div style="height:22px"></div>' + heading("Falling", "Big jumps usually mean a tier or ban change, not a trend.")
+                + mover_rows(moves[moves["change"] < 0].nsmallest(8, "change"), fmt, cutoff)
             )
 
-    # --- The top 15 over the past year ---
-    st.subheader("The top 15 over the past year")
-    st.caption(f"Usage of {month:%B %Y}'s top 15, month by month. Blank: not used that month.")
-    year = [m for m in months if month - pd.DateOffset(months=11) <= m <= month]
-    hist = format_history(fmt, cutoff, year[0], month, tuple(now.head(15)["smogon_pokemon"]))
-    names = now.head(15)["display_name"].tolist()
-    heat = alt.Chart(hist).encode(
-        x=alt.X("month:O", title=None, timeUnit="yearmonth", axis=alt.Axis(format="%b %y", labelAngle=0, ticks=False, domain=False)),
-        y=alt.Y("display_name:N", sort=names, title=None, axis=alt.Axis(ticks=False, domain=False, labelFontSize=13, labelLimit=200)),
-    )
-    cells = heat.mark_rect(cornerRadius=4, stroke="white", strokeWidth=2).encode(
-        color=alt.Color("usage_rate:Q", title="Usage", scale=alt.Scale(range=SEQUENTIAL, domainMin=0),
-                        legend=alt.Legend(format="%", orient="right", gradientLength=200)),
-        tooltip=[alt.Tooltip("display_name:N", title="Pokémon"), alt.Tooltip("month:T", title="Month", format="%b %Y"),
-                 alt.Tooltip("usage_rate:Q", title="Usage", format=".1%"), alt.Tooltip("usage_rank:Q", title="Rank")],
-    )
-    st.altair_chart(cells.properties(height=30 * len(names)), width="stretch")
+    # --- Who picks what, and what goes with what ---
+    left, right = st.columns(2, gap="medium")
+    cutoffs = [int(c) for c in formats().set_index("format").loc[fmt, "cutoffs"]]
+    with left, st.container(border=True, key="card_elite", height="stretch"):
+        st.html(heading("What strong players pick differently", f"Usage among all players against the {cutoffs[-1]} rating cutoff, the top of the ladder. The largest gaps each way."))
+        elite = elite_picks(fmt, cutoffs[-1], month)
+        elite = pd.concat([elite[elite["elite"] > elite["everyone"]].head(6), elite[elite["elite"] < elite["everyone"]].tail(4)])
+        scale = max(float(elite[["elite", "everyone"]].max().max()), 0.01) if not elite.empty else 1
+        low, high = ORDINAL[0], ORDINAL[3]
+        rows = ""
+        for r in elite.itertuples():
+            a, b = r.everyone / scale * 96 + 2, r.elite / scale * 96 + 2
+            rows += (
+                f'<div class="dm-row dm-elite"><img src="{esc(r.sprite_url)}" alt="">{mon_link(fmt, cutoffs[-1], r.smogon_pokemon, f"""<span class="dm-nm">{esc(r.display_name)}</span>""")}'
+                f'<div class="dm-dumb"><u style="left:{min(a, b):.1f}%;width:{abs(a - b):.1f}%"></u><i style="left:{a:.1f}%;background:{low}"></i><i style="left:{b:.1f}%;background:{high}"></i></div>'
+                f'<span class="dm-r dm-num dm-flat">{r.everyone:.1%} → <b style="color:{INK}">{r.elite:.1%}</b></span></div>'
+            )
+        st.html(f'<div class="dm-sub"><i class="dm-key" style="background:{low}"></i>Everyone &nbsp; <i class="dm-key" style="background:{high}"></i>Top of the ladder</div>' + rows)
+    with right, st.container(border=True, key="card_duos", height="stretch"):
+        st.html(heading("Pairs that go together", "Pairs on at least 3% of teams, by how much more often they appear together than their usage alone predicts."))
+        st.html("".join(
+            f'<div class="dm-row dm-duo" style="min-height:44px"><span class="pair"><img src="{esc(r.image_a)}" alt=""><img src="{esc(r.image_b)}" alt=""></span>'
+            f'<span class="dm-nm">{esc(pretty(r.name_a))} + {esc(pretty(r.name_b))}</span><span class="dm-r dm-num dm-flat">{r.together:.1%}</span><b class="dm-r dm-num">×{r.lift:.1f}</b></div>'
+            for r in duos(fmt, cutoff, month).itertuples()
+        ) or '<div class="dm-sub">No pair reaches 3% of teams this month.</div>')
+
+    # --- Teambuilding: types and speed ---
+    left, right = st.columns(2, gap="medium")
+    with left, st.container(border=True, key="card_types", height="stretch"):
+        def per_team(df: pd.DataFrame) -> pd.Series:
+            both = pd.concat([df[["type_1", "usage_rate"]].rename(columns={"type_1": "t"}), df[["type_2", "usage_rate"]].rename(columns={"type_2": "t"})])
+            return both.dropna().groupby("t")["usage_rate"].sum()
+
+        types = per_team(now).sort_values(ascending=False)
+        old = per_team(format_month(fmt, cutoff, year[0])).reindex(types.index).fillna(0) if len(year) > 1 else None
+        since = f" Right: change since {year[0]:%b %Y}." if old is not None else ""
+        st.html(heading("Types on the average team", f"How many Pokémon of each type a team carries. Dual types count for both.{since}"))
+
+        def type_change(t: str) -> str:
+            if old is None:
+                return ""
+            d = types[t] - old[t]
+            return '<span class="dm-flat">–</span>' if abs(d) < 0.005 else f'<span class="{"dm-up" if d > 0 else "dm-down"}">{"▲" if d > 0 else "▼"} {abs(d):.2f}</span>'
+
+        st.html("".join(
+            f'<div class="dm-row dm-type"><span><span class="dm-badge s" style="{badge_style(t)}">{t.capitalize()}</span></span>{bar(v, types.max(), TYPE_COLORS.get(t, BLUE))}'
+            f'<b class="dm-r dm-num">{v:.2f}</b><span class="dm-r dm-num">{type_change(t)}</span></div>'
+            for t, v in types.items()
+        ))
+    with right, st.container(border=True, key="card_speed", height="stretch"):
+        st.html(heading("Speed tiers", "Base Speed of the 40 most used, fastest first. Hover for names. Items, abilities and EVs change the real order."))
+        top40 = now.head(40)
+        speeds = base_speeds(tuple(top40["smogon_pokemon"]))
+        tiers = top40.assign(speed=top40["smogon_pokemon"].map(speeds)).dropna(subset=["speed"]).sort_values(["speed", "usage_rate"], ascending=False)
+        st.html('<div class="dm-speeds">' + "".join(
+            f'<div class="dm-row dm-speed"><b class="dm-r dm-num">{int(speed)}</b><div style="display:flex;flex-wrap:wrap">'
+            + "".join(mon_link(fmt, cutoff, r.smogon_pokemon, f'<img src="{esc(r.sprite_url)}" title="{esc(r.display_name)}: {r.usage_rate:.1%} of teams" alt="{esc(r.display_name)}">') for r in group.itertuples())
+            + "</div></div>"
+            for speed, group in tiers.groupby("speed", sort=False)
+        ) + "</div>")
 
     # --- Everything, as a table; a click opens that Pokémon ---
-    st.subheader("Every Pokémon")
-    st.caption("Click a row to open that Pokémon's page.")
-    table = now[["smogon_pokemon", "usage_rank", "sprite_url", "display_name", "usage_rate", "usage_rate_change",
-                 "prev_month_usage_rank", "viability_gxe_top"]].copy()
-    table["usage_rate"] *= 100
-    table["usage_rate_change"] *= 100
-    table["rank_change"] = table["prev_month_usage_rank"] - table["usage_rank"]
-    event = st.dataframe(
-        table.drop(columns=["prev_month_usage_rank"]),
-        hide_index=True,
-        width="stretch",
-        height=420,
-        on_select="rerun",
-        selection_mode="single-row",
-        column_order=["usage_rank", "sprite_url", "display_name", "usage_rate", "usage_rate_change", "rank_change", "viability_gxe_top"],
-        column_config={
-            "usage_rank": st.column_config.NumberColumn("Rank", width="small"),
-            "sprite_url": st.column_config.ImageColumn("", width="small"),
-            "display_name": st.column_config.TextColumn("Pokémon"),
-            "usage_rate": st.column_config.ProgressColumn("Usage", format="%.1f%%", min_value=0, max_value=float(table["usage_rate"].max())),
-            "usage_rate_change": st.column_config.NumberColumn("Change (pp)", format="%+.1f", help="Change in usage since the month before."),
-            "rank_change": st.column_config.NumberColumn("Places", format="%+d", help="Places gained (+) or lost (−) since the month before."),
-            "viability_gxe_top": st.column_config.NumberColumn(
-                "Top GXE", help="Smogon's viability ceiling: the best GXE (expected win rate) of any player using it."
-            ),
-        },
-    )
-    if event.selection.rows:
-        picked = table.iloc[event.selection.rows[0]]["smogon_pokemon"]
-        st.switch_page(POKEMON_PAGE, query_params={"format": fmt, "cutoff": str(cutoff), "pokemon": picked})
+    with st.container(border=True, key="card_table"):
+        st.html(heading("Every Pokémon", "Sort by any column. Click a row to open that Pokémon's page."))
+        table = now[["smogon_pokemon", "usage_rank", "sprite_url", "display_name", "usage_rate", "usage_rate_change",
+                     "prev_month_usage_rank", "viability_gxe_top"]].copy()
+        table["usage_rate"] *= 100
+        table["usage_rate_change"] *= 100
+        table["rank_change"] = table["prev_month_usage_rank"] - table["usage_rank"]
+        event = st.dataframe(
+            table.drop(columns=["prev_month_usage_rank"]),
+            hide_index=True,
+            width="stretch",
+            height=420,
+            on_select="rerun",
+            selection_mode="single-row",
+            column_order=["usage_rank", "sprite_url", "display_name", "usage_rate", "usage_rate_change", "rank_change", "viability_gxe_top"],
+            column_config={
+                "usage_rank": st.column_config.NumberColumn("Rank", width="small"),
+                "sprite_url": st.column_config.ImageColumn("", width="small"),
+                "display_name": st.column_config.TextColumn("Pokémon"),
+                "usage_rate": st.column_config.ProgressColumn("Usage", format="%.1f%%", min_value=0, max_value=float(table["usage_rate"].max())),
+                "usage_rate_change": st.column_config.NumberColumn("Change (pp)", format="%+.1f", help="Change in usage since the month before."),
+                "rank_change": st.column_config.NumberColumn("Places", format="%+d", help="Places gained (+) or lost (−) since the month before."),
+                "viability_gxe_top": st.column_config.NumberColumn(
+                    "Top GXE", help="Smogon's viability ceiling: the best GXE (expected win rate) of any player using it."
+                ),
+            },
+        )
+        if event.selection.rows:
+            picked = table.iloc[event.selection.rows[0]]["smogon_pokemon"]
+            st.switch_page(POKEMON_PAGE, query_params={"format": fmt, "cutoff": str(cutoff), "pokemon": picked})
 
 
 # --- App ------------------------------------------------------------------------------

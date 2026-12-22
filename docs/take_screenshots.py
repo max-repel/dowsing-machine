@@ -7,7 +7,7 @@ Drives headless Chrome through the DevTools Protocol, with the `websockets` pack
 Streamlit already installs. Each page is loaded twice, so the web fonts are cached before
 the charts measure their labels: on a first load Vega can measure with a fallback font and
 clip axis labels. Crop rows are measured with JavaScript in the same page, at 1.5x scale,
-then trimmed and saved as 256-colour PNGs to keep the files small.
+then trimmed. Charts are saved as 256-colour PNGs to keep the files small.
 """
 import asyncio, base64, io, json, os, subprocess, sys, tempfile, urllib.request
 from PIL import Image, ImageChops
@@ -18,21 +18,28 @@ PROFILE = tempfile.mkdtemp(prefix="dowsing-shots-")
 DOCS = os.path.dirname(os.path.abspath(__file__))
 B = "http://localhost:8501"
 SCALE = 1.5
+PORT = 9333 + os.getpid() % 500  # so several runs, each with its own names, can go at once
+# True once Streamlit has finished running the script and the last card is on the page.
+READY = """!!document.querySelector('.st-key-card_table, .st-key-card_elsewhere')
+  && !document.querySelector('[data-testid=stStatusWidget]') && !document.querySelector('[data-stale=true]')"""
+
+
+def between(top: str, bottom: str) -> str:
+    """JS for the rows from the top of one element to the bottom of another."""
+    return f"""(() => {{ const st = document.querySelector('[data-testid=stMain]').scrollTop;
+      const box = s => document.querySelector(s).getBoundingClientRect();
+      return [box('{top}').top + st - 12, box('{bottom}').bottom + st + 12]; }})()"""
+
+
+CAT = between(".st-key-card_history", ".st-key-card_history")
+HERO = between(".dm-brand", ".st-key-card_changes")
+OVERVIEW = between(".dm-brand", ".st-key-card_ranking")
+TEAMS = between(".st-key-card_elite", ".st-key-card_types")
 # name, path, JS returning [top, bottom] in page px
-CAT = """(() => { const st = document.querySelector('[data-testid=stMain]').scrollTop;
-  const h = [...document.querySelectorAll('h3')].find(e => e.innerText.startsWith('What '));
-  const t = document.querySelector('[data-testid=stTabs]');
-  return [h.getBoundingClientRect().top + st - 12, t.getBoundingClientRect().bottom + st + 8]; })()"""
-HERO = """(() => { const st = document.querySelector('[data-testid=stMain]').scrollTop;
-  const b = document.querySelector('.dm-brand'); const t = document.querySelector('[data-testid=stTabs]');
-  return [b.getBoundingClientRect().top + st - 12, t.getBoundingClientRect().bottom + st + 8]; })()"""
-OVERVIEW = """(() => { const st = document.querySelector('[data-testid=stMain]').scrollTop;
-  const b = document.querySelector('.dm-brand');
-  const h = [...document.querySelectorAll('h3')].find(e => e.innerText.startsWith('The top 15'));
-  return [b.getBoundingClientRect().top + st - 12, h.getBoundingClientRect().top + st - 16]; })()"""
 SHOTS = [
     ("app", "/?format=gen9ou&cutoff=1695&pokemon=dragonite&show=moves", HERO),
     ("app_overview", "/format?format=gen9ou&cutoff=1695&month=2026-11", OVERVIEW),
+    ("app_teams", "/format?format=gen9ou&cutoff=1695&month=2026-11", TEAMS),
     ("app_items", "/?format=gen9ou&cutoff=1695&pokemon=landorustherian&show=items", CAT),
     ("app_abilities", "/?format=gen9ou&cutoff=1695&pokemon=cinderace&show=abilities", CAT),
     ("app_tera", "/?format=gen9ou&cutoff=1695&pokemon=garchomp&show=tera", CAT),
@@ -43,12 +50,12 @@ SHOTS = [
 
 
 async def main(only):
-    proc = subprocess.Popen([CHROME, "--headless=new", "--hide-scrollbars", "--remote-debugging-port=9333",
-                             f"--user-data-dir={PROFILE}", "--window-size=1300,2400", "about:blank"])
+    proc = subprocess.Popen([CHROME, "--headless=new", "--hide-scrollbars", f"--remote-debugging-port={PORT}",
+                             f"--user-data-dir={PROFILE}", "--window-size=1400,3700", "about:blank"])
     try:
         for _ in range(50):
             try:
-                tabs = json.load(urllib.request.urlopen("http://127.0.0.1:9333/json"))
+                tabs = json.load(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json"))
                 ws_url = next(t["webSocketDebuggerUrl"] for t in tabs if t["type"] == "page")
                 break
             except Exception:
@@ -65,22 +72,28 @@ async def main(only):
                 if msg.get("id") == n:
                     return msg.get("result", {})
 
-        await call("Emulation.setDeviceMetricsOverride", width=1300, height=2400, deviceScaleFactor=SCALE, mobile=False)
+        await call("Emulation.setDeviceMetricsOverride", width=1400, height=3700, deviceScaleFactor=SCALE, mobile=False)
         for name, path, js in SHOTS:
             if only and name not in only:
                 continue
             for _ in range(2):  # second load: fonts are cached before the charts draw
                 await call("Page.navigate", url=B + path)
-                await asyncio.sleep(12)
+                for _ in range(60):
+                    await asyncio.sleep(0.5)
+                    if (await call("Runtime.evaluate", expression=READY, returnByValue=True)).get("result", {}).get("value"):
+                        break
+                await asyncio.sleep(3)  # sprites and charts
             await call("Runtime.evaluate", expression="document.fonts.ready", awaitPromise=True)
             top, bottom = (await call("Runtime.evaluate", expression=js, returnByValue=True))["result"]["value"]
             png = (await call("Page.captureScreenshot", format="png"))["data"]
             im = Image.open(io.BytesIO(base64.b64decode(png))).convert("RGB")
             im = im.crop((0, int(top * SCALE), im.width, int(bottom * SCALE)))
-            bbox = ImageChops.difference(im, Image.new("RGB", im.size, "white")).getbbox()
+            bbox = ImageChops.difference(im, Image.new("RGB", im.size, im.getpixel((0, 0)))).getbbox()
             im = im.crop((max(bbox[0] - 24, 0), 0, min(bbox[2] + 24, im.width), im.height))
             out = os.path.join(DOCS, f"{name}.png")
-            im.quantize(256, dither=Image.Dither.NONE).save(out, optimize=True)
+            if js == CAT:  # flat charts: 256 colours look the same at a fraction of the size
+                im = im.quantize(256, dither=Image.Dither.NONE)
+            im.save(out, optimize=True)
             print(name, im.size, os.path.getsize(out) // 1024, "KB", flush=True)
     finally:
         proc.terminate()
