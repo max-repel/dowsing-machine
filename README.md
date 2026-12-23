@@ -26,7 +26,7 @@ answers questions like:
 *The app (`app.py`, [live here](https://dowsing-mchn.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=dragonite&show=moves)): pick a format, rating cutoff and Pokémon to see what it runs now, what changed over the past year,
 its best partners and biggest threats, and then the month-by-month history of every part of the set.
 A second page gives a whole format's month at a glance, a third builds a team around any Pokémon,
-and a fourth checks whether Pokédex trivia has anything to do with usage. Here, Dragonite's Tera Blast went from 29% of
+a fourth scouts an opponent's team, and a fifth checks whether Pokédex trivia has anything to do with usage. Here, Dragonite's Tera Blast went from 29% of
 teams to none in a year (it disappears from Smogon's files in May 2026), and Tera Flying went with it.*
 
 ## Example: Dragonite in Gen 9 OU
@@ -108,6 +108,18 @@ teams covering all five roles from 21% to 86% (29 starting Pokémon).
 It's a guide, not a win predictor: Smogon publishes no team results, so the weights are a judgment
 call. As a check, the scores without synergy were compared with who players really pair up, and they agreed only
 weakly (average rank correlation of 0.04 to 0.18, depending on the tier). It covers singles formats only.
+
+## Scout: what are they probably running?
+
+Enter or paste an opponent's team, and the **Scout** page shows each Pokémon's most likely moves, item, Tera type
+and Speed, what usually beats it, and which jobs (Stealth Rock, hazard removal...) it might do. Add your own team
+to see who outspeeds whom and how the two match up.
+
+[![The Scout page: likely sets for six Pokémon in Gen 9 OU](docs/app_scout.png)](https://dowsing-mchn.streamlit.app/scout?format=gen9ou&cutoff=1695&opp=greattusk,gholdengo,kingambit,dragapult,ogerponwellspring,slowkinggalar)
+
+These are likelihoods from last month's usage, not a prediction of who wins. Smogon doesn't publish results, or
+which items go with which moves, so each percentage stands alone. Matchups come from how often each Pokémon
+KOs the other or forces it out; pairs that rarely met are estimated from types and shown faded. Singles only.
 
 ## Weird stats: does it matter if it's pink?
 
@@ -419,8 +431,8 @@ be compared across rating cutoffs (do strong players use it more than everyone e
 **Format overview** page shows one month of a format: battles and diversity, the top 20 with
 one-year trend lines, risers and fallers, strong players' picks, pairs that go together, types per
 team, speed tiers, power creep by generation, the easiest and hardest sets to predict, and a table of every Pokémon (click a row to open its
-page). The **Team builder** page suggests partners for one to five Pokémon, and the
-**Weird stats** page compares usage by color, egg group, name length and other Pokédex facts.
+page). The **Team builder** page suggests partners for one to five Pokémon, the **Scout** page
+shows an opponent's likely sets, Speeds and bad matchups, and the **Weird stats** page compares usage by color, egg group, name length and other Pokédex facts.
 
 To refresh the hosted app's data after a `dbt build`, copy the presentation tables to
 MotherDuck (needs a MotherDuck token in the environment):
@@ -476,6 +488,8 @@ first earlier format to come back; more are on the roadmap.
 - [x] Local Streamlit app: pick any Pokémon, format, cutoff and date range
 - [x] Hosted app: Streamlit Community Cloud, reading the presentation tables from MotherDuck
 - [x] Team builder: suggest partners for any Pokémon, with reasons
+- [x] Scout: an opponent's likely sets, Speeds and matchups
+- [ ] Scout, live: update the guesses as moves and items are revealed (needs battle replays)
 - [x] Weird stats: usage by Pokédex trivia, with a permutation test for luck
 - [x] Do top players move first? Tested on eleven years of Gen 3 OU ([notebook](analysis/gen3/gen3.ipynb))
 - [ ] Follow Registeel's second jump: does the rest of the ladder catch up?
