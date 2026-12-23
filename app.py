@@ -192,8 +192,13 @@ a.dm-link:hover .dm-nm {text-decoration: underline}
 .dm-trait {grid-template-columns: 104px minmax(0, 1fr) 150px; min-height: 42px}
 .dm-trait.on {background: #f1f5fb}
 .dm-verdict {font-size: 1.45rem; font-weight: 600; line-height: 1.3; margin: .15rem 0 .5rem}
+/* Small laptops and tablets: fewer sprites, and the verdict under the group instead of beside it. */
+@media (max-width: 1250px) {
+  .dm-weird {grid-template-columns: 108px minmax(40px, 1fr) 50px 40px 90px} .dm-weird .mons a:nth-child(n+4) {display: none}
+  .dm-trait {grid-template-columns: 104px minmax(0, 1fr); row-gap: 0; padding: 5px 0} .dm-trait .dm-r {grid-column: 2; text-align: left}
+}
 @media (max-width: 900px) {
-  .dm-weird {grid-template-columns: 96px 1fr 50px 42px} .dm-weird .mons {display: none}
+  .dm-weird {grid-template-columns: 108px 1fr 50px 42px} .dm-weird .mons {display: none}
   .dm-hero, .dm-podium {grid-template-columns: 1fr} .dm-hero {justify-items: start; padding: 18px} .dm-hero > div {width: 100%}
   .dm-hero .art {width: 140px; height: 140px} .dm-pod img {width: 80px; height: 80px}
   .dm-hero .art[src*="/generation-iii/"] {width: 128px; height: 128px} .dm-pod img[src*="/generation-iii/"] {width: 64px; height: 64px}
