@@ -20,6 +20,7 @@ import pandas as pd
 import streamlit as st
 
 import team_builder as tb
+import weird_stats as ws
 
 DB_PATH = os.environ.get("DOWSING_DB_PATH", "dowsing_machine.duckdb")
 
@@ -185,7 +186,14 @@ a.dm-link:hover .dm-nm {text-decoration: underline}
 .dm-hero .art[src*="/generation-iii/"] {width: 192px; height: 192px; image-rendering: pixelated}
 .dm-pod img[src*="/generation-iii/"] {width: 128px; height: 128px; image-rendering: pixelated}
 .dm-mem img[src*="/generation-iii/"] {width: 64px; height: 64px; margin: 14px}
+.dm-weird {grid-template-columns: 120px minmax(80px, 1fr) 52px 46px 150px; min-height: 42px}
+.dm-weird .mons {display: flex}
+.dm-weird .mons img {width: 30px; height: 30px}
+.dm-trait {grid-template-columns: 104px minmax(0, 1fr) 150px; min-height: 42px}
+.dm-trait.on {background: #f1f5fb}
+.dm-verdict {font-size: 1.45rem; font-weight: 600; line-height: 1.3; margin: .15rem 0 .5rem}
 @media (max-width: 900px) {
+  .dm-weird {grid-template-columns: 96px 1fr 50px 42px} .dm-weird .mons {display: none}
   .dm-hero, .dm-podium {grid-template-columns: 1fr} .dm-hero {justify-items: start; padding: 18px} .dm-hero > div {width: 100%}
   .dm-hero .art {width: 140px; height: 140px} .dm-pod img {width: 80px; height: 80px}
   .dm-hero .art[src*="/generation-iii/"] {width: 128px; height: 128px} .dm-pod img[src*="/generation-iii/"] {width: 64px; height: 64px}
@@ -1511,6 +1519,153 @@ def overview_page() -> None:
 
 # --- Team builder page ----------------------------------------------------------------
 
+# --- Weird stats ----------------------------------------------------------------------
+# Traits of rpt_pokemon_traits: label, a heading, and how a group reads in a sentence ({} = the value).
+TRAITS = {
+    "color": ("Color", "Does color matter?", "{} Pokémon"),
+    "shape": ("Body shape", "Does body shape matter?", "Pokémon with the {} body shape"),
+    "habitat": ("Habitat", "Does it matter where they live?", "Pokémon from the {} habitat"),
+    "egg_group": ("Egg group", "Does the egg group matter?", "Pokémon in the {} egg group"),
+    "gender": ("Gender ratio", "Does the gender ratio matter?", "Pokémon with the gender ratio “{}”"),
+    "catch_rate": ("Catch rate", "Are hard-to-catch Pokémon better?", "Pokémon with the catch rate “{}”"),
+    "hatch_time": ("Egg hatch time", "Is a slow egg worth the wait?", "Pokémon that hatch in {}"),
+    "weight": ("Weight", "Does weight matter?", "Pokémon weighing {}"),
+    "height": ("Height", "Does height matter?", "Pokémon standing {}"),
+    "first_letter": ("First letter", "Does the first letter matter?", "Pokémon starting with {}"),
+    "name_length": ("Name length", "Do short names win?", "Pokémon with {} letters in their name"),
+    "status": ("Legendaries", "Are legendaries really better?", "{} Pokémon"),
+}
+TRAIT_NOTES = {
+    "color": "The Pokédex color of the species, so a regional or Mega form counts under its species' color.",
+    "habitat": "PokeAPI only lists habitats for species from Gens 1 to 3, so newer Pokémon are left out. “Rare” is mostly legendaries.",
+    "egg_group": "A Pokémon can be in two egg groups and then counts in both.",
+    "catch_rate": "From 3 (hardest to catch) to 255 (easiest).",
+    "hatch_time": "In egg cycles, the games' unit for how long an egg takes to hatch.",
+    "weight": "Weight of the species' most used form.",
+    "height": "Height of the species' most used form.",
+    "name_length": "Letters and digits in the species' name.",
+}
+# Pokédex colors as bar colors (white is drawn light grey, to show up on a white page).
+DEX_COLORS = {
+    "Black": "#3b3f48", "Blue": "#3f7fe0", "Brown": "#96683c", "Gray": "#8f97a3", "Green": "#3fa35a",
+    "Pink": "#f08cb4", "Purple": "#8a57c4", "Red": "#e04a43", "White": "#cfd6e0", "Yellow": "#efc02f",
+}
+
+
+@st.cache_data(ttl=CACHE_TTL)
+def trait_usage(fmt: str, cutoff: int, months: tuple) -> pd.DataFrame:
+    """One row per species and trait value, with the species' average usage over these months.
+
+    A species' forms are added up and shown as its most used one: they share almost every trait,
+    so counting all 17 Arceus types separately would let one species decide a group. The pool is every
+    fully evolved Pokémon anyone used (at any rating); in Little Cup, where those aren't allowed, everyone.
+    """
+    return with_pretty_names(query(
+        """
+        with forms as (
+            select p.species_name as species, u.smogon_pokemon, any_value(p.display_name) as display_name, any_value(g.sprite_url) as sprite_url,
+                   coalesce(sum(u.usage_rate) filter (where u.cutoff = ?), 0) / ? as usage
+            from presentation.rpt_format_usage_monthly u join presentation.rpt_pokemon p using (smogon_pokemon)
+            join presentation.rpt_pokemon_generations g on g.smogon_pokemon = u.smogon_pokemon and g.generation_id = ?
+            where u.format = ? and u.cutoff in (0, ?) and u.month between ? and ? and (g.is_fully_evolved or ?)
+            group by p.species_name, u.smogon_pokemon
+        ),
+        species as (
+            select species, sum(usage) as usage, arg_max(smogon_pokemon, (usage, smogon_pokemon)) as smogon_pokemon,
+                   arg_max(display_name, (usage, smogon_pokemon)) as display_name, arg_max(sprite_url, (usage, smogon_pokemon)) as sprite_url
+            from forms group by species
+        )
+        select s.*, t.trait, t.value, t.sort_order
+        from species s join presentation.rpt_pokemon_traits t using (smogon_pokemon)
+        order by s.usage desc, s.species
+        """,
+        [cutoff, len(months), generation_of(fmt), fmt, cutoff, months[0], months[-1], fmt.endswith("lc")],
+    ))
+
+
+@st.cache_data(ttl=CACHE_TTL)
+def trait_results(fmt: str, cutoff: int, months: tuple) -> dict:
+    """{trait: (groups, luck)} for every trait. Cached: each one is a few thousand shuffles."""
+    df = trait_usage(fmt, cutoff, months)
+    return {t: ws.compare_groups(df[df["trait"] == t]) for t in TRAITS}
+
+
+def in_words(trait: str, value: str) -> str:
+    """'Pink' -> 'Pink Pokémon', 'Under 10 kg' -> 'Pokémon weighing under 10 kg'."""
+    phrase = TRAITS[trait][2]
+    keep = phrase.startswith("{}") or trait in ("first_letter", "egg_group", "gender", "catch_rate")
+    return phrase.format(value if keep else value.lower() if trait in ("shape", "habitat") else value[0].lower() + value[1:])
+
+
+def weird_page() -> None:
+    st.html(CSS)
+    title, c1, c2, c3 = st.columns([2.1, 1.5, 1.1, 1.3], vertical_alignment="bottom")
+    with title:
+        masthead("Pokédex trivia against real usage: does it matter if it's pink?")
+    fmt, cutoff = pick_format_and_cutoff(c1, c2)
+    with c3:
+        trait = st.selectbox("Trait", list(TRAITS), key=start_at("trait", TRAITS, st.query_params.get("trait")), format_func=lambda t: TRAITS[t][0])
+    st.query_params.from_dict({"format": fmt, "cutoff": str(cutoff), "trait": trait})
+
+    months = tuple(months_for(fmt, cutoff)[-12:])
+    period = f"{months[0]:%b %Y} to {months[-1]:%b %Y}" if len(months) > 1 else f"{months[0]:%b %Y}"
+    everyone = trait_usage(fmt, cutoff, months)
+    results = trait_results(fmt, cutoff, months)
+    groups, luck = results[trait]
+    mine = everyone[everyone["trait"] == trait]
+    label, question, _ = TRAITS[trait]
+
+    with st.container(border=True, key="card_answer"):
+        if groups.empty:
+            st.html(heading(question, f"Too few Pokémon in {format_label(fmt)} to compare: every group needs at least {ws.MIN_GROUP}."))
+        else:
+            best, worst = groups.loc[groups["average"].idxmax()], groups.loc[groups["average"].idxmin()]
+            star = mine[mine["value"] == best["value"]].iloc[0]
+            # How much of the winning group's total comes from its most used Pokémon.
+            total = best["average"] * best["n"]
+            st.html(
+                f'<div class="dm-eyebrow">{esc(question)} · {esc(format_label(fmt))}, {esc(cutoff_words(cutoff))}, {period}</div>'
+                f'<div class="dm-verdict">{esc(in_words(trait, best["value"]))} get used {best["index"]:.1f}× as much as average. '
+                f'{esc(in_words(trait, worst["value"]))}: {worst["index"]:.1f}×.</div>'
+                f'<div><b>{ws.verdict(luck)}.</b> Dealing the same usage out at random gives gaps this big {"less than 0.1%" if luck < 0.001 else f"{luck:.1%}"} of the time. '
+                f'{esc(star["display_name"])} alone makes up {star["usage"] / total:.0%} of the top group\'s usage.</div>'
+            )
+
+    left, right = st.columns([1.35, 1], gap="medium")
+    with left, st.container(border=True, key="card_groups", height="stretch"):
+        st.html(heading("Legendaries against the rest" if trait == "status" else f"Usage by {label.lower()}", f"Average share of teams per Pokémon, how that compares with the average Pokémon, how many Pokémon are in the group, and its most used ones. {TRAIT_NOTES.get(trait, '')}"))
+        top, rows = groups["average"].max(), ""
+        for r in groups.itertuples():
+            mons = "".join(
+                mon_link(fmt, cutoff, m.smogon_pokemon, f'<img src="{esc(m.sprite_url)}" alt="{esc(m.display_name)}" title="{esc(m.display_name)}: {m.usage:.1%}">')
+                for m in mine[(mine["value"] == r.value) & (mine["usage"] > 0)].head(5).itertuples()
+            )
+            color = DEX_COLORS.get(r.value, BLUE) if trait == "color" else BLUE
+            rows += (
+                f'<div class="dm-row dm-weird"><span><span class="dm-nm">{esc(r.value)}</span><span class="dm-flat" style="font-size:.76rem">{r.n} Pokémon</span></span>'
+                f'{bar(r.average, top, color)}<b class="dm-r dm-num">{r.average:.2%}</b><span class="dm-r dm-num dm-flat">{r.index:.1f}×</span><div class="mons">{mons}</div></div>'
+            )
+        st.html(rows)
+        hidden = mine["value"].nunique() - len(groups)
+        if hidden and not groups.empty:
+            st.caption(f"{hidden} group{'s' if hidden > 1 else ''} with fewer than {ws.MIN_GROUP} Pokémon left out.")
+    with right, st.container(border=True, key="card_traits", height="stretch"):
+        st.html(heading("Every trait, strongest pattern first", "Each trait's most used group, and whether its gaps look like more than luck. Click one to open it."))
+        rows = ""
+        for t, (g, p) in sorted(results.items(), key=lambda item: item[1][1]):
+            if g.empty:
+                continue
+            b = g.loc[g["average"].idxmax()]
+            link = esc("?" + urlencode({"format": fmt, "cutoff": cutoff, "trait": t}))
+            rows += (
+                f'<a class="dm-link" href="{link}" target="_self"><div class="dm-row dm-trait{" on" if t == trait else ""}"><span class="dm-nm">{esc(TRAITS[t][0])}</span>'
+                f'<span class="dm-num">{esc(b["value"])}, {b["index"]:.1f}×</span><span class="dm-r {"dm-up" if p < 0.01 else "dm-flat"}" style="font-size:.8rem">{ws.verdict(p)}</span></div></a>'
+            )
+        st.html(rows)
+        st.caption(f"With {len(TRAITS)} traits to try, one can easily look special by chance. And a real pattern isn't a cause: "
+                   "legendaries are hard to catch, and they also have high stats.")
+
+
 def add_to_team(mon: str) -> None:
     st.session_state["team"] = [*st.session_state.get("team", []), mon][: tb.TEAM_SIZE]
 
@@ -1645,11 +1800,12 @@ if not DB_PATH.startswith("md:") and not os.path.exists(DB_PATH):
 POKEMON_PAGE = st.Page(pokemon_page, title="Pokémon", icon=":material/search:", default=True)
 OVERVIEW_PAGE = st.Page(overview_page, title="Format overview", icon=":material/leaderboard:", url_path="format")
 TEAM_PAGE = st.Page(team_page, title="Team builder", icon=":material/groups:", url_path="team")
-page = st.navigation([POKEMON_PAGE, OVERVIEW_PAGE, TEAM_PAGE], position="top")
+WEIRD_PAGE = st.Page(weird_page, title="Weird stats", icon=":material/casino:", url_path="weird")
+page = st.navigation([POKEMON_PAGE, OVERVIEW_PAGE, TEAM_PAGE, WEIRD_PAGE], position="top")
 # On a new page, forget the last page's widgets, so start_at() reads the URL (or the last format and cutoff)
 # again. Streamlit would otherwise reset the ones both pages share to their first option.
 if st.session_state.get("page") != page.title:
     st.session_state["page"] = page.title
-    for key in ("format", "cutoff", "pokemon", "show", "top", "view", "month"):
+    for key in ("format", "cutoff", "pokemon", "show", "top", "view", "month", "trait"):
         st.session_state.pop(key, None)
 page.run()

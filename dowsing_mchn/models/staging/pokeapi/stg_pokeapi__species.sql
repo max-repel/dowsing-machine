@@ -17,6 +17,10 @@ select
     s.evolves_from_species__name                as evolves_from_species_name,
     {{ id_from_url('s.evolution_chain__url') }} as evolution_chain_id,
     s.capture_rate,
-    s.gender_rate                               -- chance of female in eighths; -1 = genderless
+    s.gender_rate,                              -- chance of female in eighths; -1 = genderless
+    s.hatch_counter,                            -- egg cycles until it hatches
+    s.color__name                               as color_name,
+    s.shape__name                               as shape_name,
+    s.habitat__name                             as habitat_name     -- Gen 1-3 species only
 from {{ source('pokeapi', 'pokemon_species') }} s
 left join default_form d on d._dlt_parent_id = s._dlt_id

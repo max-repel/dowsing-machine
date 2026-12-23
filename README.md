@@ -19,13 +19,14 @@ answers questions like:
 | **Coverage** | Gen 9, Nov 2022 – Nov 2026 (49 months), 25 formats (OU, Ubers, UU, RU, NU, PU, ZU, LC, VGC regulations incl. Pokémon Champions), all rating cutoffs. Plus Gen 3 OU since Mar 2015 (141 months), with the types, stats and type chart of its time |
 | **Scale** | 116M raw teammate rows · 22.4M move rows · 1,351 Pokémon forms |
 | **Stack** | Python · dlt · DuckDB · dbt-core · Apache Arrow · Dagster · Streamlit · MotherDuck |
-| **Models / tests** | 59 dbt models · 168 data tests |
+| **Models / tests** | 61 dbt models · 177 data tests |
 
 [![The Streamlit app: Dragonite's current set in Gen 9 OU and what changed over the past year](docs/app.png)](https://dowsing-mchn.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=dragonite&show=moves)
 
 *The app (`app.py`, [live here](https://dowsing-mchn.streamlit.app/?format=gen9ou&cutoff=1695&pokemon=dragonite&show=moves)): pick a format, rating cutoff and Pokémon to see what it runs now, what changed over the past year,
 its best partners and biggest threats, and then the month-by-month history of every part of the set.
-A second page gives a whole format's month at a glance, and a third builds a team around any Pokémon. Here, Dragonite's Tera Blast went from 29% of
+A second page gives a whole format's month at a glance, a third builds a team around any Pokémon,
+and a fourth checks whether Pokédex trivia has anything to do with usage. Here, Dragonite's Tera Blast went from 29% of
 teams to none in a year (it disappears from Smogon's files in May 2026), and Tera Flying went with it.*
 
 ## Example: Dragonite in Gen 9 OU
@@ -100,6 +101,24 @@ teams covering all five roles from 21% to 86% (29 starting Pokémon).
 It's a guide, not a win predictor: Smogon publishes no team results, so the weights are a judgment
 call. As a check, the scores without synergy were compared with who players really pair up, and they agreed only
 weakly (average rank correlation of 0.04 to 0.18, depending on the tier). It covers singles formats only.
+
+## Weird stats: does it matter if it's pink?
+
+The warehouse joins every Pokédex fact to every month of usage, so it can answer questions nobody
+needed answered. The **Weird stats** page compares usage across twelve traits, such as color, body
+shape, egg group, catch rate and first letter, in any format and rating cutoff.
+
+[![The Weird stats page: usage by Pokédex color in Gen 9 OU](docs/app_weird.png)](https://dowsing-mchn.streamlit.app/weird?format=gen9ou&cutoff=1695&trait=color)
+
+In Gen 9 OU, pink Pokémon get used 1.6 times as much as average. But usage is so lopsided that almost
+any grouping has a "winner", so each result comes with a permutation test: deal the same usage out at
+random 2,000 times and count how often the gaps come out at least as big. For color that's 89% of the
+time, so it's luck. In Ubers, Pokémon over 300 kg get used 5.5 times as much as average, and random
+deals match that less than 0.1% of the time. That still doesn't make
+weight the reason: legendaries account for 95% of the heavy group's usage.
+
+*(Fully evolved Pokémon, December 2025 to November 2026, rating cutoff 1695 in OU and 1630 in Ubers.
+All forms of a species count as one.)*
 
 ## More from the app
 
@@ -235,7 +254,7 @@ an `md:` address, with the token kept in Streamlit's secrets, and to the local f
 | `staging` | views | One model per raw table: rename, cast, light cleanup. Builds the cross-source join key with `to_showdown_id()` (lowercase alphanumerics). |
 | `intermediate` | tables | Resolves Smogon names to PokeAPI IDs for Pokémon, moves, items and abilities. Computes each Pokémon's total weight, the denominator for every share. |
 | `marts` | tables | Star schema. Dimensions: `dim_pokemon`, `dim_move`, `dim_item`, `dim_ability`, `dim_nature`, `dim_format`. Facts per month × format × rating cutoff: usage (with rank and month-over-month change), moves, items, abilities, Tera types, natures, teammates, checks & counters, battles per format. |
-| `presentation` | tables | Wide `rpt_pokemon_*_monthly` tables for the app (moves, items, abilities, Tera types, natures, teammates, checks & counters): names joined in, ranks precomputed, so every app query is a simple filter. `rpt_pokemon` holds each Pokémon's display name, types, base stats and sprite links for the header; `rpt_format_usage_monthly` every Pokémon's usage, rank and change per month, for the format overview. `rpt_pokemon_spreads_monthly` keeps each Pokémon's most common EV spreads and `rpt_type_chart` the type chart of each generation, and `rpt_pokemon_generations` each Pokémon's types and stats in it. `rpt_team_members` and `rpt_team_pairs` hold the latest month's roles, pairings and matchups for the team builder. They never redefine a metric, only reshape what the layers below provide. |
+| `presentation` | tables | Wide `rpt_pokemon_*_monthly` tables for the app (moves, items, abilities, Tera types, natures, teammates, checks & counters): names joined in, ranks precomputed, so every app query is a simple filter. `rpt_pokemon` holds each Pokémon's display name, types, base stats and sprite links for the header; `rpt_format_usage_monthly` every Pokémon's usage, rank and change per month, for the format overview. `rpt_pokemon_spreads_monthly` keeps each Pokémon's most common EV spreads and `rpt_type_chart` the type chart of each generation, and `rpt_pokemon_generations` each Pokémon's types and stats in it. `rpt_team_members` and `rpt_team_pairs` hold the latest month's roles, pairings and matchups for the team builder, and `rpt_pokemon_traits` the Pokédex facts for the Weird stats page. They never redefine a metric, only reshape what the layers below provide. |
 
 ## Design decisions
 
@@ -319,7 +338,7 @@ Tusk as a Dragonite counter. The chart still plots the rate, which is easier to 
 
 ## Testing
 
-168 dbt tests, run on every `dbt build`, and in CI on every push and pull request
+177 dbt tests, run on every `dbt build`, and in CI on every push and pull request
 ([workflow](.github/workflows/dbt-build.yml)). CI loads PokeAPI (cached weekly, to go easy on a
 free API) plus two months of gen9ou into a fresh DuckDB file, then runs the full `dbt build`.
 The two months are February and March 2026, on either side of Smogon's checks-and-counters
@@ -393,7 +412,8 @@ be compared across rating cutoffs (do strong players use it more than everyone e
 **Format overview** page shows one month of a format: battles and diversity, the top 20 with
 one-year trend lines, risers and fallers, strong players' picks, pairs that go together, types per
 team, speed tiers, power creep by generation, and a table of every Pokémon (click a row to open its
-page). The **Team builder** page suggests partners for one to five Pokémon.
+page). The **Team builder** page suggests partners for one to five Pokémon, and the
+**Weird stats** page compares usage by color, egg group, name length and other Pokédex facts.
 
 To refresh the hosted app's data after a `dbt build`, copy the presentation tables to
 MotherDuck (needs a MotherDuck token in the environment):
@@ -449,6 +469,7 @@ first earlier format to come back; more are on the roadmap.
 - [x] Local Streamlit app: pick any Pokémon, format, cutoff and date range
 - [x] Hosted app: Streamlit Community Cloud, reading the presentation tables from MotherDuck
 - [x] Team builder: suggest partners for any Pokémon, with reasons
+- [x] Weird stats: usage by Pokédex trivia, with a permutation test for luck
 - [x] Do top players move first? Tested on eleven years of Gen 3 OU ([notebook](analysis/gen3/gen3.ipynb))
 - [ ] Follow Registeel's second jump: does the rest of the ladder catch up?
 - [ ] Usage forecasting that beats naive baselines and handles tier/ban changes

@@ -37,6 +37,34 @@ models:
                 values: [1, 2, 3, 4, 5, 6, 7, 8, 9]
                 quote: false
 
+  - name: rpt_pokemon_traits
+    description: >
+      Pokédex facts per Pokémon in long format (one row per Pokémon, trait and value), for the
+      app's Weird stats page: color, shape, egg group, first letter... Usage isn't in here; the
+      app joins rpt_format_usage_monthly. Most traits are per species, so all forms share them.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "smogon_pokemon || '-' || trait || '-' || value"
+    columns:
+      - name: smogon_pokemon
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('rpt_pokemon')
+                field: smogon_pokemon
+      - name: trait
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [color, shape, habitat, egg_group, gender, catch_rate, hatch_time, weight,
+                         height, first_letter, name_length, status]
+      - name: value
+        data_tests: [not_null]
+      - name: sort_order
+        description: Natural order of the values (light to heavy, A to Z); null when they have none.
+
   - name: rpt_format_usage_monthly
     description: >
       Every Pokémon's usage per month, format and cutoff, for the app's format overview:

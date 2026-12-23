@@ -20,6 +20,7 @@ sources:
       - name: pokemon__moves__version_group_details
       - name: pokemon_species
       - name: pokemon_species__varieties
+      - name: pokemon_species__egg_groups
       - name: move
       - name: move__effect_entries
       - name: move__past_values
