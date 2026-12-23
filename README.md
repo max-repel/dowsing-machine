@@ -201,6 +201,22 @@ something new and everyone else copies it, on every big shift since 2015.
 The method was checked on simulated data with known leads: a steady two-month lead doesn't fit the
 real result, but a lead of a month or less could go unseen.
 
+## Research: what makes a Pokémon good?
+
+Slaking has the base stats of a legendary, and almost nobody uses it. This
+[article](https://max-repel.github.io/dowsing-machine/docs/good-pokemon/)
+([notebook](analysis/good_pokemon/good_pokemon.ipynb)) gives a random forest each Pokémon's stats, types, abilities
+and learnable moves, and asks it to predict a year of Gen 9 OU usage for Pokémon it hasn't seen.
+
+- **There's no formula.** All of it together explains 27% of the differences in usage (on a log scale). Last year's
+  usage explains 94%, so players agree on what's good; the Pokédex just doesn't show why.
+- **New and special Pokémon beat expectations.** Gen 9 debuts get about 3x the usage of older Pokémon with similar
+  stats and types. Those with a move no other species learns get about 2x, compared within the same generation.
+- **The move itself may not be the reason:** Pokémon that rarely run theirs do just as well.
+
+On simulated data the model finds less than what's really there, so 27% is likely an underestimate. But it would have
+scored at least 60% if a few traits decided nearly everything.
+
 ## Architecture
 
 ```mermaid
@@ -492,6 +508,7 @@ first earlier format to come back; more are on the roadmap.
 - [ ] Scout, live: update the guesses as moves and items are revealed (needs battle replays)
 - [x] Weird stats: usage by Pokédex trivia, with a permutation test for luck
 - [x] Do top players move first? Tested on eleven years of Gen 3 OU ([notebook](analysis/gen3/gen3.ipynb))
+- [x] What makes a Pokémon good? Usage against stats, types, abilities and moves ([notebook](analysis/good_pokemon/good_pokemon.ipynb))
 - [ ] Follow Registeel's second jump: does the rest of the ladder catch up?
 - [ ] Usage forecasting that beats naive baselines and handles tier/ban changes
 - [ ] Backfill Gen 8 (from Nov 2019) for more training data

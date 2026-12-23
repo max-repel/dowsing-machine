@@ -97,7 +97,13 @@ STATS = {"hp": "HP", "attack": "Attack", "defense": "Defense", "special_attack":
 
 # A Pokémon below this usage rate appears on so few teams that its shares are noisy.
 LOW_USAGE = 0.01
-GEN3_ARTICLE = "https://max-repel.github.io/dowsing-machine/docs/gen3/"
+# format -> (title, teaser, address) of the research article about it
+ARTICLES = {
+    "gen3ou": ("Do top players set the meta?", "Eleven years of Gen 3 OU, and how Registeel took off.",
+               "https://max-repel.github.io/dowsing-machine/docs/gen3/"),
+    "gen9ou": ("What makes a Pokémon good?", "Stats and types explain only about a quarter of it.",
+               "https://max-repel.github.io/dowsing-machine/docs/good-pokemon/"),
+}
 # Below this many battles in a month, a handful of players decide a format's numbers.
 FEW_BATTLES = 1000
 # Pokémon on fewer teams than this are left out of the predictability comparison.
@@ -914,12 +920,10 @@ def cutoff_strip(fmt: str, cutoff: int, mon: str, month, all_cutoffs: pd.DataFra
 
 
 def article_link(fmt: str) -> None:
-    """Point Gen 3 OU visitors to the research article about it."""
-    if fmt == "gen3ou":
-        st.html(
-            f'<div class="dm-article"><b>Do top players set the meta?</b> Eleven years of Gen 3 OU, and how Registeel took off. '
-            f'<a href="{GEN3_ARTICLE}" target="_blank" rel="noopener">Read the article</a></div>'
-        )
+    """Point visitors to the research article about this format, if there is one."""
+    if fmt in ARTICLES:
+        title, teaser, address = ARTICLES[fmt]
+        st.html(f'<div class="dm-article"><b>{title}</b> {teaser} <a href="{address}" target="_blank" rel="noopener">Read the article</a></div>')
 
 
 def hero(info: dict, label: str, fmt: str, cutoff: int, latest, change, places, peak, strip: str = "") -> str:
