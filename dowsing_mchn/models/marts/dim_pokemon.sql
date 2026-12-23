@@ -41,6 +41,12 @@ abilities as (
     group by pokemon_id
 ),
 
+egg_groups as (
+    select species_id, list(egg_group_name order by egg_group_name) as egg_groups
+    from {{ ref('stg_pokeapi__species_egg_groups') }}
+    group by species_id
+),
+
 -- Species that something else evolves from.
 pre_evolutions as (
     select distinct evolves_from_species_name as species_name
@@ -74,6 +80,14 @@ select
     s.evolution_chain_id,
     p.height_dm / 10.0                          as height_m,
     p.weight_hg / 10.0                          as weight_kg,
+    -- Pokédex facts. PokeAPI records these per species, so every form shares them.
+    s.color_name,
+    s.shape_name,
+    s.habitat_name,
+    s.capture_rate,
+    s.gender_rate,
+    s.hatch_counter,
+    eg.egg_groups,
     p.sprite_url,
     p.showdown_sprite_url,
     p.artwork_url
@@ -82,4 +96,5 @@ left join species s on s.species_id = p.species_id
 left join stats st on st.pokemon_id = p.pokemon_id
 left join types t on t.pokemon_id = p.pokemon_id
 left join abilities a on a.pokemon_id = p.pokemon_id
+left join egg_groups eg on eg.species_id = p.species_id
 left join pre_evolutions pe on pe.species_name = p.species_name

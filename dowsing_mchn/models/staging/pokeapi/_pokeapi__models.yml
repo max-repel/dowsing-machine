@@ -94,6 +94,21 @@ models:
       - name: default_pokemon_name
         data_tests: [not_null]
 
+  - name: stg_pokeapi__species_egg_groups
+    description: One row per species per egg group. A species has one or two.
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "species_id || '-' || egg_group_name"
+    columns:
+      - name: species_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_pokeapi__species')
+                field: species_id
+
   - name: stg_pokeapi__moves
     columns:
       - name: move_id

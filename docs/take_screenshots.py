@@ -20,7 +20,7 @@ B = os.environ.get("APP_URL", "http://localhost:8501")
 SCALE = 1.5
 PORT = 9333 + os.getpid() % 500  # so several runs, each with its own names, can go at once
 # True once Streamlit has finished running the script and the last card is on the page.
-READY = """!!document.querySelector('.st-key-card_table, .st-key-card_elsewhere, .st-key-card_balance')
+READY = """!!document.querySelector('.st-key-card_table, .st-key-card_elsewhere, .st-key-card_balance, .st-key-card_traits')
   && !document.querySelector('[data-testid=stStatusWidget]') && !document.querySelector('[data-stale=true]')"""
 
 
@@ -37,6 +37,7 @@ OVERVIEW = between(".dm-brand", ".st-key-card_ranking")
 TEAMS = between(".st-key-card_elite", ".st-key-card_types")
 CREEP = between(".st-key-card_creep", ".st-key-card_creep")
 TEAM = between(".dm-brand", ".st-key-card_suggest")
+WEIRD = between(".dm-brand", ".st-key-card_traits")
 # name, path, JS returning [top, bottom] in page px
 SHOTS = [
     ("app", "/?format=gen9ou&cutoff=1695&pokemon=dragonite&show=moves", HERO),
@@ -44,6 +45,7 @@ SHOTS = [
     ("app_teams", "/format?format=gen9ou&cutoff=1695&month=2026-11", TEAMS),
     ("app_creep", "/format?format=gen9ou&cutoff=1695&month=2026-11", CREEP),
     ("app_team_builder", "/team?format=gen9ou&cutoff=1695&team=sudowoodo", TEAM),
+    ("app_weird", "/weird?format=gen9ou&cutoff=1695&trait=color", WEIRD),
     ("app_items", "/?format=gen9ou&cutoff=1695&pokemon=landorustherian&show=items", CAT),
     ("app_abilities", "/?format=gen9ou&cutoff=1695&pokemon=cinderace&show=abilities", CAT),
     ("app_tera", "/?format=gen9ou&cutoff=1695&pokemon=garchomp&show=tera", CAT),

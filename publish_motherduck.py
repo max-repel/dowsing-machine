@@ -1,6 +1,6 @@
 """Copy the app's tables (dbt's `presentation` schema) to MotherDuck, for the hosted app.
 
-The hosted app can't read the local 10 GB warehouse, and only needs the 13 small-ish
+The hosted app can't read the local 10 GB warehouse, and only needs the small-ish
 `presentation` tables (~1 GB), so this copies just those, and only the ones that changed since
 the last publish. Rerun it after each `dbt build` to refresh the hosted data.
 
@@ -32,6 +32,7 @@ SORT = "format, cutoff, smogon_pokemon, month"
 SORTS = {
     "rpt_format_usage_monthly": "format, cutoff, month, usage_rank",
     "rpt_pokemon_generations": "smogon_pokemon, generation_id",
+    "rpt_pokemon_traits": "trait, smogon_pokemon",
 }
 
 
