@@ -19,6 +19,7 @@ import duckdb
 import pandas as pd
 import streamlit as st
 
+import scout as sc
 import team_builder as tb
 import weird_stats as ws
 
@@ -176,6 +177,19 @@ a.dm-link:hover .dm-nm {text-decoration: underline}
 .dm-speed {grid-template-columns: 34px 1fr; min-height: 38px; break-inside: avoid}
 .dm-read {grid-template-columns: 84px minmax(0, 1.7fr) 1fr 48px 92px; min-height: 42px}
 .dm-easy {grid-template-columns: 36px minmax(0, 1fr) 44px 44px 48px 48px}
+.dm-scouts {display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 16px}
+.dm-scout {border: 1px solid #e2e7ef; border-radius: 14px; padding: 14px 16px; font-size: .86rem}
+.dm-scout .top {display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 12px; align-items: center; margin-bottom: 8px}
+.dm-scout .top img {width: 56px; height: 56px; object-fit: contain}
+.dm-fact {display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 8px; padding: 5px 0; border-top: 1px solid rgba(29,36,51,.08); line-height: 1.45}
+.dm-fact > span:first-child {color: #5b6577}
+.dm-order {grid-template-columns: 34px minmax(0, 1fr) 48px 76px; min-height: 42px}
+.dm-order.mine {background: #f1f5fb}
+.dm-answer {grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1.5fr); min-height: 44px}
+.dm-vs {display: flex; flex-wrap: wrap; gap: 3px}
+.dm-vs span {display: inline-flex; align-items: center; border-radius: 7px; padding: 0 3px; border-bottom: 3px solid #d9dee6}
+.dm-vs span.good {border-color: #257de0} .dm-vs span.bad {border-color: #ec4647} .dm-vs span.guess {opacity: .5}
+.dm-vs img {width: 28px; height: 28px}
 .dm-dumb {position: relative; height: 12px}
 .dm-dumb u {position: absolute; top: 5px; height: 2px; background: #c3cbd8}
 .dm-dumb i {position: absolute; top: 1px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; box-shadow: 0 0 0 2px #fff}
@@ -202,6 +216,9 @@ a.dm-link:hover .dm-nm {text-decoration: underline}
 @media (max-width: 1250px) {
   .dm-weird {grid-template-columns: 108px minmax(40px, 1fr) 50px 40px 90px} .dm-weird .mons a:nth-child(n+4) {display: none}
   .dm-trait {grid-template-columns: 104px minmax(0, 1fr); row-gap: 0; padding: 5px 0} .dm-trait .dm-r {grid-column: 2; text-align: left}
+}
+@media (min-width: 901px) and (max-width: 1250px) {
+  .dm-answer {grid-template-columns: 36px minmax(0, 1fr) 186px} .dm-vs span {padding: 0 2px} .dm-vs img {width: 24px; height: 24px}
 }
 @media (max-width: 900px) {
   .dm-weird {grid-template-columns: 108px 1fr 50px 42px} .dm-weird .mons {display: none}
@@ -1916,6 +1933,232 @@ def team_page() -> None:
         ))
 
 
+# --- Scout page -----------------------------------------------------------------------
+
+@st.cache_data(ttl=CACHE_TTL)
+def scout_sets(fmt: str, cutoff: int, month, mons: tuple) -> dict:
+    """{category: rows} of these Pokémon's most common choices that month, plus their spreads."""
+    out = {}
+    for category, n in (("Moves", 6), ("Items", 3), ("Abilities", 2), ("Tera types", 3)):
+        cfg = CATEGORIES[category]
+        out[category] = query(
+            f"""
+            select smogon_pokemon as mon, {cfg['name']} as thing, usage_share as share
+            from presentation.{cfg['table']}
+            where format = ? and cutoff = ? and month = ? and list_contains(?, smogon_pokemon) and {cfg['rank']} <= {n}
+            order by mon, {cfg['rank']}
+            """,
+            [fmt, cutoff, month, list(mons)],
+        )
+    out["scarf"] = query(
+        """
+        select smogon_pokemon as mon, usage_share as share from presentation.rpt_pokemon_items_monthly
+        where format = ? and cutoff = ? and month = ? and list_contains(?, smogon_pokemon) and item_name = 'choice-scarf'
+        """,
+        [fmt, cutoff, month, list(mons)],
+    )
+    out["spreads"] = query(
+        """
+        select smogon_pokemon as mon, nature_name, ev_spe, usage_share from presentation.rpt_pokemon_spreads_monthly
+        where format = ? and cutoff = ? and month = ? and list_contains(?, smogon_pokemon) order by mon, spread_rank
+        """,
+        [fmt, cutoff, month, list(mons)],
+    )
+    return out
+
+
+def read_pasted(members_index: tuple) -> None:
+    """The "Read team" button: put the pasted Pokémon into the opponent's list."""
+    found, unknown = sc.parse_team(st.session_state.get("pasted", ""), members_index)
+    if found:
+        st.session_state["opp"] = found[: tb.TEAM_SIZE]
+    st.session_state["paste_note"] = (len(found), unknown)
+
+
+def keep_legal(mons: list, members: pd.DataFrame) -> list:
+    """Only Pokémon this format has, one per species (Species Clause), six at most."""
+    seen, team = set(), []
+    for mon in mons:
+        if mon in members.index and members.at[mon, "species_name"] not in seen:
+            seen.add(members.at[mon, "species_name"])
+            team.append(mon)
+    return team[: tb.TEAM_SIZE]
+
+
+def shares(df: pd.DataFrame, least: float = 0.05) -> str:
+    """'Leftovers 41%, Heavy Duty Boots 22%'; always at least the first one."""
+    kept = df[(df["share"] >= least) | (df.index == df.index.min())]
+    return ", ".join(f'{esc(pretty(r.thing))} <span class="dm-flat dm-num">{r.share:.0%}</span>' for r in kept.itertuples())
+
+
+def versus(row: pd.Series, real: pd.Series, members: pd.DataFrame) -> str:
+    """The opposing team as small sprites, underlined blue (good for us), red (bad) or grey (even)."""
+    out = ""
+    for mon, edge in row.items():
+        kind = "good" if edge >= sc.CLEAR else "bad" if edge <= -sc.CLEAR else "even"
+        name = members.at[mon, "display_name"]
+        out += (f'<span class="{kind}{"" if real[mon] else " guess"}" title="{esc(name)}: {kind}{"" if real[mon] else " (estimated from types)"}">'
+                f'<img src="{esc(members.at[mon, "sprite_url"])}" alt="{esc(name)}: {kind}"></span>')
+    return f'<div class="dm-vs">{out}</div>'
+
+
+def scout_page() -> None:
+    st.html(CSS)
+    url = st.query_params
+    title, c1, c2 = st.columns([2.6, 1.3, 1.1], vertical_alignment="bottom")
+    with title:
+        masthead("Enter their team, see what they're probably running")
+    fmt, cutoff = pick_format_and_cutoff(c1, c2, team_formats())
+    members, pairs, chart = team_data(fmt, cutoff)
+    names = members["display_name"]
+
+    # The URL fills the first visit, then the widgets' own state wins (as on the team builder). Coming back from
+    # another page, the last teams return: retyping six names would be a pain. With no team, or one that doesn't exist in a newly picked format, show the six most used Pokémon as an example.
+    prefs = st.session_state["prefs"]
+    if "opp" not in st.session_state:
+        st.session_state["opp"] = [m for m in url.get("opp", "").split(",") if m] or prefs.get("opp") or list(members.index[:6])
+    if "mine" not in st.session_state:
+        st.session_state["mine"] = [m for m in url.get("mine", "").split(",") if m] or prefs.get("mine", [])
+    legal = keep_legal(st.session_state["opp"], members)
+    if st.session_state["opp"] and not legal:
+        legal = keep_legal(list(members.index[:12]), members)
+    st.session_state["opp"] = legal
+    st.session_state["mine"] = keep_legal(st.session_state["mine"], members)
+
+    left, right = st.columns(2, gap="medium")
+    with left:
+        theirs = st.multiselect("Their team", members.index, key="opp", max_selections=tb.TEAM_SIZE, format_func=names.get, placeholder="Add their Pokémon")
+    with right:
+        mine = st.multiselect("Your team (optional)", members.index, key="mine", max_selections=tb.TEAM_SIZE, format_func=names.get,
+                              placeholder="Add yours to compare the two")
+    with st.expander("Paste their team instead"):
+        st.text_area("Team preview or list", key="pasted", height=100, placeholder="Great Tusk / Kingambit / Ogerpon-Wellspring / ...",
+                     help="Reads Pokémon Showdown's team preview line, a team export, or names separated by commas.")
+        st.button("Read team", on_click=read_pasted, args=(tuple(members.index),))
+        if "paste_note" in st.session_state:
+            count, unknown = st.session_state.pop("paste_note")
+            if unknown:
+                st.warning(f"Not found in {format_label(fmt)}: {', '.join(unknown[:8])}.")
+            elif not count:
+                st.warning("No Pokémon names found in that text.")
+    prefs.update(opp=theirs, mine=mine)
+    st.query_params.from_dict({"format": fmt, "cutoff": str(cutoff), "opp": ",".join(theirs), **({"mine": ",".join(mine)} if mine else {})})
+    if not theirs:
+        st.info("Add at least one of their Pokémon to start.")
+        return
+
+    # A Pokémon too rare at this cutoff has data_cutoff 0: its numbers come from games at all ratings.
+    month = members["month"].iloc[0]
+    both = list(dict.fromkeys(theirs + mine))
+    by_cutoff = [scout_sets(fmt, int(c), month, tuple(g.index)) for c, g in members.loc[both].groupby("data_cutoff")]
+    sets = {k: pd.concat([s[k] for s in by_cutoff], ignore_index=True) for k in by_cutoff[0]}
+
+    def of(kind: str, mon: str) -> pd.DataFrame:
+        return sets[kind][sets[kind]["mon"] == mon].reset_index(drop=True)
+
+    level = 5 if fmt.endswith("lc") else 100
+    speeds = {m: sc.speed_range(of("spreads", m), members.at[m, "speed"], level) for m in both}
+    scarf = sets["scarf"].set_index("mon")["share"].to_dict()
+
+    thin = [names[m] for m in theirs if members.at[m, "teams"] < 100]
+    if thin:
+        st.warning(f"Few teams used {and_list(thin)} in {format_label(fmt)} last month, so treat those sets as rough guesses.")
+    borrowed = [names[m] for m in theirs if members.at[m, "data_cutoff"] != cutoff]
+    if borrowed:
+        st.caption(f"{and_list(borrowed)}: too rare at the {cutoff} cutoff, so this uses games at all ratings.")
+
+    defence = tb.defence_table(members, chart)
+    pool = [m for m in pairs["other_pokemon"].unique() if members.at[m, "usage_rate"] >= READ_MIN_USAGE]
+    field, field_real = sc.matchup_grid(pool, theirs, members, pairs, defence)
+
+    # --- What each one is probably running ---
+    cards = ""
+    for m in theirs:
+        speed, facts = speeds[m], [("Moves", shares(of("Moves", m)))]
+        facts.append(("Item", shares(of("Items", m), 0.1)))
+        if not of("Tera types", m).empty:
+            facts.append(("Tera", shares(of("Tera types", m), 0.1)))
+        facts.append(("Ability", shares(of("Abilities", m), 0.1)))
+        if speed:
+            facts.append(("Speed", f'{speed["usual"]} <span class="dm-flat dm-num">{speed["usual_share"]:.0%}</span>'))
+        # Only matchups with real data: a guess from types isn't worth naming here.
+        beats = field[m][field_real[m] & (field[m] >= sc.CLEAR)].nlargest(3)
+        if not beats.empty:
+            facts.append(("Loses to", ", ".join(mon_link(fmt, cutoff, b, esc(names[b])) for b in beats.index)))
+        cards += (
+            f'<div class="dm-scout" style="{tint(tb.types_of(members.loc[m]))}"><div class="top"><img src="{esc(members.at[m, "sprite_url"])}" alt=""><div>'
+            f'{mon_link(fmt, cutoff, m, f"""<b class="dm-nm" style="font-size:1.05rem">{esc(names[m])}</b>""")}'
+            + "".join(f'<span class="dm-badge s" style="{badge_style(t)};margin-right:4px">{t.capitalize()}</span>' for t in tb.types_of(members.loc[m]))
+            + "</div></div>" + "".join(f'<div class="dm-fact"><span>{label}</span><span>{text}</span></div>' for label, text in facts if text) + "</div>"
+        )
+    with st.container(border=True, key="card_sets"):
+        st.html(heading("What they're probably running", (
+            f"The most common choices in {format_label(fmt)}, {month:%B %Y}, {cutoff_words(cutoff)}. Each percentage stands alone: Smogon doesn't publish which "
+            "items go with which moves. “Loses to” lists common Pokémon that most often KO it or force it out."
+        )) + f'<div class="dm-scouts">{cards}</div>')
+
+    left, right = st.columns(2, gap="medium")
+    # --- Who moves first ---
+    with left, st.container(border=True, key="card_order", height="stretch"):
+        st.html(heading("Who's faster", "Each one's most common Speed, and the range most sets fall in. Abilities, boosts and other items aren't counted."
+                        + (" Yours are shaded." if mine else "")))
+        order = sorted([(m, "mine") for m in mine if speeds[m]] + [(m, "") for m in theirs if speeds[m]], key=lambda x: -speeds[x[0]]["usual"])
+        rows = '<div class="dm-row dm-order dm-flat" style="font-size:.76rem"><span></span><span></span><span class="dm-r">Usual</span><span class="dm-r">Range</span></div>'
+        for m, side in order:
+            s, with_scarf = speeds[m], scarf.get(m, 0)
+            note = f'<span class="dm-flat dm-num" style="font-size:.76rem">{int(s["high"] * sc.SCARF)} with Choice Scarf ({with_scarf:.0%} hold it)</span>' if with_scarf >= 0.03 else ""
+            rows += (
+                f'<div class="dm-row dm-order {side}"><img src="{esc(members.at[m, "sprite_url"])}" alt=""><span><span class="dm-nm">{esc(names[m])}</span>{note}</span><b class="dm-r dm-num">{s["usual"]}</b>'
+                f'<span class="dm-r dm-num dm-flat">{s["low"]}{"" if s["low"] == s["high"] else f"–{s['high']}"}</span></div>'
+            )
+        st.html(rows)
+
+    # --- Who does well against them ---
+    with right, st.container(border=True, key="card_answers", height="stretch"):
+        key = ("Underlined blue: usually has the upper hand. Red: usually loses out. Grey: about even. "
+               "Faded: they rarely met, so it's estimated from types. This measures KOs and forced switches, not wins.")
+        if mine:
+            grid, real = sc.matchup_grid(mine, theirs, members, pairs, defence)
+            st.html(heading("Your team against theirs", key))
+            ranked = grid.loc[grid.mean(axis=1).sort_values(ascending=False).index]
+        else:
+            st.html(heading("Good picks against this team", key))
+            taken = {members.at[m, "species_name"] for m in theirs}
+            fresh = [m for m in pool if members.at[m, "species_name"] not in taken]
+            grid, real = field.loc[fresh], field_real.loc[fresh]
+            ranked = grid.loc[sc.rank_answers(grid, real).index[:8]]
+        st.html("".join(
+            f'<div class="dm-row dm-answer"><img src="{esc(members.at[m, "sprite_url"])}" alt="">{mon_link(fmt, cutoff, m, f"""<span class="dm-nm">{esc(names[m])}</span>""")}'
+            f'{versus(ranked.loc[m], real.loc[m], members)}</div>' for m in ranked.index
+        ))
+        if mine:
+            open_threats = [names[t] for t in theirs if grid[t].max() < sc.CLEAR]
+            if open_threats:
+                st.html(f'<div class="dm-sub" style="margin-top:10px"><b>Play carefully around {esc(and_list(open_threats))}:</b> nobody on your team clearly has the upper hand.</div>')
+
+    # --- The team as a whole ---
+    generation = generation_of(fmt)
+    balance = tb.type_balance(theirs, defence)
+    hits = balance[balance["weak"] > balance["resist"]].sort_values(["weak", "resist"], ascending=[False, True]).head(5)
+    jobs = {"Stealth Rock": "rocks_share", "Spikes": "spikes_share", "Hazard removal": "removal_share", "Pivoting moves": "pivot_share"}
+    if generation < 4:  # Stealth Rock and U-turn didn't exist yet
+        jobs = {k: v for k, v in jobs.items() if k in ("Spikes", "Hazard removal")}
+    with st.container(border=True, key="card_team"):
+        st.html(heading("Their team as a whole", "Attacking types that hit more of them than resist it, and who might do which job. Abilities and Terastallization aren't counted."))
+        left, right = st.columns(2, gap="large")
+        left.html('<div class="dm-eyebrow">Good attacking types</div>' + ("".join(
+            f'<div class="dm-row" style="grid-template-columns:90px 1fr"><span><span class="dm-badge s" style="{badge_style(t)}">{t.capitalize()}</span></span>'
+            f'<span class="dm-flat">{int(r.weak)} weak, {int(r.resist)} resist</span></div>' for t, r in hits.iterrows()
+        ) or '<div class="dm-sub">No type hits more of the team than resists it.</div>'))
+        rows = ""
+        for job, column in jobs.items():
+            who = members.loc[theirs, column]
+            who = who[who >= 0.05].sort_values(ascending=False)
+            rows += (f'<div class="dm-row" style="grid-template-columns:120px 1fr"><b>{job}</b><span>'
+                     + (", ".join(f'{esc(names[m])} <span class="dm-flat dm-num">{v:.0%}</span>' for m, v in who.items()) or '<span class="dm-flat">Unlikely</span>') + "</span></div>")
+        right.html('<div class="dm-eyebrow">Who does what</div>' + rows)
+
+
 # --- App ------------------------------------------------------------------------------
 
 st.set_page_config(page_title="Dowsing Machine", page_icon=":material/insights:", layout="wide")
@@ -1929,7 +2172,8 @@ POKEMON_PAGE = st.Page(pokemon_page, title="Pokémon", icon=":material/search:",
 OVERVIEW_PAGE = st.Page(overview_page, title="Format overview", icon=":material/leaderboard:", url_path="format")
 TEAM_PAGE = st.Page(team_page, title="Team builder", icon=":material/groups:", url_path="team")
 WEIRD_PAGE = st.Page(weird_page, title="Weird stats", icon=":material/casino:", url_path="weird")
-page = st.navigation([POKEMON_PAGE, OVERVIEW_PAGE, TEAM_PAGE, WEIRD_PAGE], position="top")
+SCOUT_PAGE = st.Page(scout_page, title="Scout", icon=":material/visibility:", url_path="scout")
+page = st.navigation([POKEMON_PAGE, OVERVIEW_PAGE, TEAM_PAGE, SCOUT_PAGE, WEIRD_PAGE], position="top")
 # On a new page, forget the last page's widgets, so start_at() reads the URL (or the last format and cutoff)
 # again. Streamlit would otherwise reset the ones both pages share to their first option.
 if st.session_state.get("page") != page.title:
