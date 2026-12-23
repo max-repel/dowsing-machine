@@ -99,6 +99,10 @@ LOW_USAGE = 0.01
 GEN3_ARTICLE = "https://max-repel.github.io/dowsing-machine/docs/gen3/"
 # Below this many battles in a month, a handful of players decide a format's numbers.
 FEW_BATTLES = 1000
+# Pokémon on fewer teams than this are left out of the predictability comparison.
+READ_MIN_USAGE = 0.03
+# ... and so are ones used by fewer players: a "100% predictable" set is often one person's team.
+READ_MIN_PLAYERS = 50
 # Smogon's usual usage line for a tier: a 50% chance of meeting it at least once in 15 games.
 OU_LINE = 0.0452
 
@@ -170,6 +174,8 @@ a.dm-link:hover .dm-nm {text-decoration: underline}
 .dm-gen {grid-template-columns: 54px 1fr 48px 60px 50px; min-height: 32px}
 .dm-speeds {columns: 2; column-gap: 28px}
 .dm-speed {grid-template-columns: 34px 1fr; min-height: 38px; break-inside: avoid}
+.dm-read {grid-template-columns: 84px minmax(0, 1.7fr) 1fr 48px 92px; min-height: 42px}
+.dm-easy {grid-template-columns: 36px minmax(0, 1fr) 44px 44px 48px 48px}
 .dm-dumb {position: relative; height: 12px}
 .dm-dumb u {position: absolute; top: 5px; height: 2px; background: #c3cbd8}
 .dm-dumb i {position: absolute; top: 1px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; box-shadow: 0 0 0 2px #fff}
@@ -202,6 +208,8 @@ a.dm-link:hover .dm-nm {text-decoration: underline}
   .dm-hero, .dm-podium {grid-template-columns: 1fr} .dm-hero {justify-items: start; padding: 18px} .dm-hero > div {width: 100%}
   .dm-hero .art {width: 140px; height: 140px} .dm-pod img {width: 80px; height: 80px}
   .dm-hero .art[src*="/generation-iii/"] {width: 128px; height: 128px} .dm-pod img[src*="/generation-iii/"] {width: 64px; height: 64px}
+  .dm-read {grid-template-columns: 74px minmax(0, 1fr) 48px} .dm-read .wide, .dm-easy .wide {display: none}
+  .dm-easy {grid-template-columns: 36px minmax(0, 1fr) 52px}
   .dm-rank {grid-template-columns: 22px 34px 1fr 50px 46px} .dm-rank .wide, .dm-move .wide, .dm-partner .wide {display: none}
   .dm-move {grid-template-columns: 1fr 74px 48px 72px} .dm-partner {grid-template-columns: 36px 1fr 44px 112px} .dm-speeds {columns: 1}
   .dm-team {grid-template-columns: repeat(3, 1fr)} .dm-sug {grid-template-columns: 48px 1fr} .dm-sug .parts {display: none} .dm-sug img {width: 48px; height: 48px}
@@ -716,6 +724,54 @@ def threats(fmt: str, cutoff: int, mon: str, month) -> pd.DataFrame:
     )
 
 
+# Forms the game ties to one item, and Pokémon it ties to one Tera type: no guessing needed there.
+FIXED_ITEM = re.compile(
+    r"arceus.+|ogerpon(wellspring|hearthflame|cornerstone)|(giratina|dialga|palkia)origin|(zacian|zamazenta)crowned|(kyogre|groudon)primal"
+)
+FIXED_TERA = re.compile(r"(ogerpon|terapagos).*")
+
+
+@st.cache_data(ttl=CACHE_TTL)
+def readability(fmt: str, cutoff: int, month) -> pd.DataFrame:
+    """How often the obvious guess is right, for every Pokémon that month.
+
+    item, tera: share of the most common one. moves: name its four most common moves; the share of its
+    real moves you got (divided by all move shares, not by 4, because Ditto only has one move).
+    score: the average of the parts, without the ones the game decides.
+    """
+    df = query(
+        """
+        with items as (
+            select smogon_pokemon, any_value(pokemon_usage_rate) as usage, max(usage_share) as item,
+                   arg_max(item_name, usage_share) as item_guess, arg_max(item_category, usage_share) as item_category
+            from presentation.rpt_pokemon_items_monthly where format = $1 and cutoff = $2 and month = $3 group by all
+        ),
+        teras as (
+            select smogon_pokemon, max(usage_share) as tera, arg_max(tera_type, usage_share) as tera_guess
+            from presentation.rpt_pokemon_tera_types_monthly where format = $1 and cutoff = $2 and month = $3 group by all
+        ),
+        moves as (
+            select smogon_pokemon, sum(usage_share) filter (where move_rank <= 4) / sum(usage_share) as moves,
+                   list(move_name order by move_rank) filter (where move_rank <= 4) as moves_guess
+            from presentation.rpt_pokemon_moves_monthly where format = $1 and cutoff = $2 and month = $3 group by all
+        )
+        select items.*, moves.moves, moves.moves_guess, teras.tera, teras.tera_guess, u.viability_players as players
+        from items join moves using (smogon_pokemon) left join teras using (smogon_pokemon)
+        join presentation.rpt_format_usage_monthly u
+          on u.format = $1 and u.cutoff = $2 and u.month = $3 and u.smogon_pokemon = items.smogon_pokemon
+        """,
+        [fmt, cutoff, month],
+    )
+    df["item_fixed"] = (df["item_category"] == "mega-stones") & (df["item"] > 0.99) | df["smogon_pokemon"].map(lambda m: bool(FIXED_ITEM.fullmatch(m)))
+    df["tera_fixed"] = df["smogon_pokemon"].map(lambda m: bool(FIXED_TERA.fullmatch(m))) & df["tera"].notna()
+    parts = pd.DataFrame({
+        "item": df["item"].mask(df["item_fixed"]), "tera": df["tera"].astype(float).mask(df["tera_fixed"]), "moves": df["moves"],
+    })
+    df["score"] = parts.mean(axis=1)  # skips the missing ones
+    df["ranked"] = (df["usage"] >= READ_MIN_USAGE) & (df["players"] >= READ_MIN_PLAYERS)
+    return df
+
+
 @st.cache_data(ttl=CACHE_TTL)
 def format_trend(fmt: str, cutoff: int) -> pd.DataFrame:
     """Battles and diversity per month. Diversity is the effective number of Pokémon: how
@@ -959,6 +1015,39 @@ def set_section(mon_label: str, fmt: str, cutoff: int, mon: str, now, then) -> N
             ) + "</div>")
 
 
+def read_section(mon_label: str, fmt: str, cutoff: int, mon: str, now) -> None:
+    """How often you'd guess each part of the set, next to the format's other common Pokémon."""
+    df = readability(fmt, cutoff, now)
+    mine = df[df["smogon_pokemon"] == mon]
+    if mine.empty:
+        return
+    r = mine.iloc[0]
+    others = df[df["ranked"] & (df["smogon_pokemon"] != mon)]
+    verdict = ""
+    if r["players"] < READ_MIN_PLAYERS:
+        verdict = f"Only {int(r['players'])} player{'s' if r['players'] != 1 else ''} used it, so this mostly shows their habits."
+    elif len(others) >= 10:
+        easier = (others["score"] < r["score"]).mean()
+        share = "all" if easier in (0, 1) else f"{max(easier, 1 - easier):.0%} of"
+        verdict = f"{'Easier' if easier >= 0.5 else 'Harder'} to read than {share} the other Pokémon on at least {READ_MIN_USAGE:.0%} of teams."
+    rows = [("Item", pretty(r["item_guess"]), "item", r["item_fixed"])]
+    if pd.notna(r["tera"]):
+        rows.append(("Tera type", pretty(r["tera_guess"]), "tera", r["tera_fixed"]))
+    rows.append(("Moves", ", ".join(pretty(m) for m in r["moves_guess"]), "moves", False))
+    body = ""
+    for label, guess, part, fixed in rows:
+        typical = others.loc[~others[f"{part}_fixed"], part].median() if part != "moves" else others["moves"].median()
+        right = "fixed by the game" if fixed else f"typical {typical:.0%}" if len(others) >= 10 and pd.notna(typical) else ""
+        body += (
+            f'<div class="dm-row dm-read"><span class="dm-flat">{label}</span><span class="dm-nm" style="white-space:normal">{esc(guess)}</span>'
+            f'<div class="wide">{bar(r[part], 1, "#8a93a3" if fixed else BLUE)}</div><b class="dm-r dm-num">{r[part]:.0%}</b><span class="dm-r dm-num dm-flat wide" style="font-size:.78rem;white-space:normal">{right}</span></div>'
+        )
+    with st.container(border=True, key="card_read"):
+        st.html(heading(f"How easy is {mon_label} to read?", (
+            f"Always guess the most common option, and this is how often you'd be right in {now:%B %Y}. For moves: name these four, and this is the share of its real moves you'd get. {verdict}"
+        )) + body)
+
+
 def partner_section(mon_label: str, fmt: str, cutoff: int, mon: str, now) -> None:
     left, right = st.columns(2, gap="medium")
     with left, st.container(border=True, key="card_partners", height="stretch"):
@@ -1023,6 +1112,7 @@ def pokemon_page() -> None:
     older = usage[usage["month"] <= now - pd.DateOffset(months=12)]
     then = older["month"].iloc[-1] if not older.empty else usage["month"].iloc[0]
     set_section(mon_label, fmt, cutoff, mon, now, then)
+    read_section(mon_label, fmt, cutoff, mon, now)
     partner_section(mon_label, fmt, cutoff, mon, now)
 
     # --- History: the filters that only matter here sit here ---
@@ -1344,6 +1434,37 @@ def power_creep_section(fmt: str, cutoff: int, month) -> None:
             ).properties(height=270), width="stretch")
 
 
+def read_rows(df: pd.DataFrame, fmt: str, cutoff: int, has_tera: bool) -> str:
+    def part(value, fixed: bool) -> str:
+        return f'<span class="dm-r dm-num dm-flat wide"{" style='font-size:.76rem'" if fixed else ""}>{"fixed" if fixed else "–" if pd.isna(value) else f"{value:.0%}"}</span>'
+
+    head = f'<div class="dm-row dm-easy dm-flat" style="font-size:.76rem"><span></span><span></span><span class="dm-r wide">Item</span><span class="dm-r wide">{"Tera" if has_tera else ""}</span><span class="dm-r wide">Moves</span><span class="dm-r">Average</span></div>'
+    return head + "".join(
+        f'<div class="dm-row dm-easy"><img src="{esc(r.sprite_url)}" alt="">{mon_link(fmt, cutoff, r.smogon_pokemon, f"""<span class="dm-nm">{esc(r.display_name)}</span>""")}'
+        f'{part(r.item, r.item_fixed)}{part(r.tera, r.tera_fixed) if has_tera else "<span class='wide'></span>"}{part(r.moves, False)}<b class="dm-r dm-num">{r.score:.0%}</b></div>'
+        for r in df.itertuples()
+    )
+
+
+def read_lists(now: pd.DataFrame, fmt: str, cutoff: int, month) -> None:
+    """The format's most and least predictable sets."""
+    df = readability(fmt, cutoff, month).merge(now[["smogon_pokemon", "display_name", "sprite_url"]], on="smogon_pokemon")
+    df = df[df["ranked"]].sort_values(["score", "smogon_pokemon"], ascending=[False, True])
+    if len(df) < 12:  # two lists of six would overlap, or say little
+        return
+    has_tera = df["tera"].notna().any()
+    with st.container(border=True, key="card_easy"):
+        st.html(heading("Easy and hard to read", (
+            f"How often the most common guess is right, for the {len(df)} Pokémon on at least {READ_MIN_USAGE:.0%} of teams and used by {READ_MIN_PLAYERS} or more players. "
+            "“Fixed” parts are decided by the game, like a Mega Stone, and don't count in the average."
+        )))
+        left, right = st.columns(2, gap="large")
+        with left:
+            st.html('<div class="dm-eyebrow">Easiest to read</div>' + read_rows(df.head(6), fmt, cutoff, has_tera))
+        with right:
+            st.html('<div class="dm-eyebrow">Hardest to read</div>' + read_rows(df.tail(6)[::-1], fmt, cutoff, has_tera))
+
+
 def overview_page() -> None:
     st.html(CSS)
     url = st.query_params
@@ -1450,6 +1571,8 @@ def overview_page() -> None:
             f'<span class="dm-nm">{esc(pretty(r.name_a))} + {esc(pretty(r.name_b))}</span><span class="dm-r dm-num dm-flat">{r.together:.1%}</span><b class="dm-r dm-num">×{r.lift:.1f}</b></div>'
             for r in duos(fmt, cutoff, month).itertuples()
         ) or '<div class="dm-sub">No pair reaches 3% of teams this month.</div>')
+
+    read_lists(now, fmt, cutoff, month)
 
     # --- Teambuilding: types and speed ---
     left, right = st.columns(2, gap="medium")

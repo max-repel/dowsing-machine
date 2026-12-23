@@ -80,6 +80,13 @@ added them, so Galarian Slowking is Gen 8, not Gen 2.
 
 [![Power creep in Gen 9 OU: share of team slots by the generation each Pokémon was introduced in](docs/app_creep.png)](https://dowsing-mchn.streamlit.app/format?format=gen9ou&cutoff=1695&month=2026-11)
 
+**Predictability:** guess the most common option every time, and how often are you right? In November
+2026 (Gen 9 OU, rating cutoff 1695), Ninetales is the easiest Pokémon to read: its item is Heat Rock 99% of the
+time. Great Tusk, the most used, is one of the hardest: the best guess at its item is right 28% of the
+time. Each Pokémon's page shows its own numbers. Parts the game decides (Mega Stones, Ogerpon's
+masks) don't count, and only Pokémon with at least 50 players are ranked, because a "100% predictable" set
+is often one person's team.
+
 ## Team builder: start from a favorite
 
 Pick any Pokémon, even one nobody uses, and the **Team builder** page suggests who should join it and
@@ -411,7 +418,7 @@ first-vs-last-month bar chart of what changed in the range, or as a table. The P
 be compared across rating cutoffs (do strong players use it more than everyone else?). The
 **Format overview** page shows one month of a format: battles and diversity, the top 20 with
 one-year trend lines, risers and fallers, strong players' picks, pairs that go together, types per
-team, speed tiers, power creep by generation, and a table of every Pokémon (click a row to open its
+team, speed tiers, power creep by generation, the easiest and hardest sets to predict, and a table of every Pokémon (click a row to open its
 page). The **Team builder** page suggests partners for one to five Pokémon, and the
 **Weird stats** page compares usage by color, egg group, name length and other Pokédex facts.
 
