@@ -318,10 +318,23 @@ def connection() -> duckdb.DuckDBPyConnection:
     return duckdb.connect(DB_PATH, read_only=True)
 
 
+# PokeAPI links its images on raw.githubusercontent.com, which isn't meant for serving websites:
+# it answers "503 busy" to some requests, leaving gaps on the page. jsDelivr is a CDN that
+# mirrors the same GitHub repo (https://www.jsdelivr.com/github), so load them from there.
+IMAGE_HOSTS = (
+    r"^https://raw\.githubusercontent\.com/PokeAPI/sprites/master/",
+    "https://cdn.jsdelivr.net/gh/PokeAPI/sprites@master/",
+)
+
+
 def query(sql: str, params: list) -> pd.DataFrame:
     # A cursor per query: Streamlit serves each browser session on its own thread, and a
     # DuckDB connection object shouldn't be shared across threads, while cursors can.
-    return connection().cursor().execute(sql, params).df()
+    df = connection().cursor().execute(sql, params).df()
+    for col in df.columns:
+        if col.endswith("_url") or col.startswith("image"):
+            df[col] = df[col].replace(*IMAGE_HOSTS, regex=True)
+    return df
 
 
 @st.cache_data(ttl=CACHE_TTL)
